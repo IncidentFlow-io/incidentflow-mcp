@@ -96,7 +96,7 @@ Codes are defined once in `incidentflow_mcp.tools.contracts.ErrorCode`. Exceptio
 ## Field-naming rules (normalization)
 
 - The **call result** is always `status` (`success` / `error`) at the envelope level.
-- **Integration state** is `healthy: bool` inside `data` (e.g. `k8s_agent_status`,
+- **Integration state** is `healthy: bool` inside `data` (e.g. `k8s_connection_health`,
   `argocd_connection_health`) — never a second `ok` / `agent_online` field.
 - Domain-specific outcomes (e.g. the external-status provider check) use a distinct
   name such as `check_status`, never `execution_status` overloaded against `status`.
@@ -112,20 +112,20 @@ Schemas are generated from Pydantic v2 models in
 `incidentflow_mcp.tools.output_models` via `model_json_schema(mode="serialization")`
 — so `format: date-time`, `additionalProperties: false`, nullable `anyOf`, and
 `required` are derived from the model, never hand-maintained. `TOOL_OUTPUT_MODELS`
-is the registry; a raw `oneOf` schema is used for the one polymorphic tool
-(`external_status_check`).
+is the registry; a raw `oneOf` schema is used for `external_status_check`, and
+`slack_alert_thread` is a union of its summary and raw shapes.
 
 Two strictness modes (reported per tool as `schema_mode` in
 `incidentflow_capabilities`, and aggregated there as `contract_coverage`):
 
 - **strict** (`extra="forbid"` → `additionalProperties: false`): fully-owned,
-  stable payloads — `mcp_version`, `k8s_agent_status`, `k8s_rbac_check`,
-  `knowledge_upsert`, `incident_thread_summary`.
+  stable payloads — `incidentflow_status`, `integration_guide`,
+  `grafana_connection_health`, the investigation tools and `knowledge_upsert`.
 - **permissive** (`extra="allow"` → `additionalProperties: true`): payloads that
   pass an upstream platform-api / agent body through. Known fields are typed;
   upstream additions are tolerated so a live response never fails validation.
 
-`mcp_version.data` names its versions distinctly from the envelope
+`incidentflow_status.data.server` names its versions distinctly from the envelope
 (`current_api_version`, `contract_version`, `supported_api_versions`,
 `supported_schema_versions`) so `data` never duplicates or drifts from the
 envelope's `api_version` / `schema_version`. `external_status_check.data` uses

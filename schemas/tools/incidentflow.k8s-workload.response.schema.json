@@ -1,40 +1,5 @@
 {
-  "$defs": {
-    "MetricSample": {
-      "properties": {
-        "timestamp": {
-          "type": "number"
-        },
-        "value": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "timestamp",
-        "value"
-      ],
-      "type": "object"
-    },
-    "MetricSeries": {
-      "additionalProperties": true,
-      "properties": {
-        "metric": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "samples": {
-          "items": {
-            "$ref": "#/$defs/MetricSample"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    }
-  },
-  "$id": "https://incidentflow.io/schemas/tools/incidentflow.grafana-metrics-query-range.response.schema.json",
+  "$id": "https://incidentflow.io/schemas/tools/incidentflow.k8s-workload.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -48,26 +13,74 @@
       "anyOf": [
         {
           "additionalProperties": true,
+          "description": "show_unhealthy_pods / analyze_workload / describe_pod / debug_pod / get_pod.",
           "properties": {
-            "datasource_uid": {
-              "default": "",
-              "type": "string"
+            "data": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
-            "query": {
-              "default": "",
-              "type": "string"
-            },
-            "result_type": {
-              "default": "",
-              "type": "string"
-            },
-            "series": {
-              "items": {
-                "$ref": "#/$defs/MetricSeries"
-              },
+            "findings": {
+              "items": {},
               "type": "array"
             },
-            "warning": {
+            "health": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "memory_context": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "recommendations": {
+              "items": {},
+              "type": "array"
+            },
+            "severity": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "summary": {
               "anyOf": [
                 {
                   "type": "string"
@@ -165,7 +178,7 @@
       "type": "string"
     },
     "schema_id": {
-      "const": "incidentflow.grafana-metrics-query-range.response",
+      "const": "incidentflow.k8s-workload.response",
       "type": "string"
     },
     "schema_version": {

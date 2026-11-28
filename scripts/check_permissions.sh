@@ -38,7 +38,7 @@ check() { # label needed_rank actual_status
 init='{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"perm-check","version":"1"}}'
 check "mcp:read        initialize" 1 "$(mcp initialize "$init")"
 check "mcp:read        tools/list" 1 "$(mcp tools/list '{}')"
-check "mcp:tools:run   tools/call mcp_version" 2 "$(mcp tools/call '{"name":"mcp_version","arguments":{}}')"
+check "mcp:tools:run   tools/call incidentflow_status" 2 "$(mcp tools/call '{"name":"incidentflow_status","arguments":{}}')"
 check "mcp:tools:run   tools/call k8s_list_namespaces" 2 \
   "$(mcp tools/call '{"name":"k8s_list_namespaces","arguments":{"environment":"dev"}}')"
 check "mcp:tools:write tools/call knowledge_upsert (dry run)" 3 \

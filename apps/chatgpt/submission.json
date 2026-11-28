@@ -21,7 +21,11 @@
       }
     },
     "investigation_list": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
       "justifications": {
         "read_only_justification": "This tool reads compact workspace-scoped investigation state.",
         "open_world_justification": "This tool is limited to the connected IncidentFlow workspace.",
@@ -29,7 +33,11 @@
       }
     },
     "investigation_get": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
       "justifications": {
         "read_only_justification": "This tool reads bounded investigation assessments and evidence summaries.",
         "open_world_justification": "This tool is limited to the connected IncidentFlow workspace.",
@@ -37,7 +45,11 @@
       }
     },
     "investigation_continue": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
       "justifications": {
         "read_only_justification": "This tool queues a scope-preserving read-only evidence pass.",
         "open_world_justification": "This tool is limited to an existing IncidentFlow investigation scope.",
@@ -45,23 +57,15 @@
       }
     },
     "investigation_recheck": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
-      "justifications": {
-        "read_only_justification": "This tool queues a fresh read-only Kubernetes health snapshot.",
-        "open_world_justification": "This tool is limited to an existing IncidentFlow investigation scope.",
-        "destructive_justification": "This tool cannot modify Kubernetes resources or close an investigation."
-      }
-    },
-    "mcp_version": {
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false,
         "destructiveHint": false
       },
       "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
+        "read_only_justification": "This tool queues a fresh read-only Kubernetes health snapshot.",
+        "open_world_justification": "This tool is limited to an existing IncidentFlow investigation scope.",
+        "destructive_justification": "This tool cannot modify Kubernetes resources or close an investigation."
       }
     },
     "incident_summary": {
@@ -112,79 +116,7 @@
         "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
       }
     },
-    "slack_alert_thread_get": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "incident_thread_summary": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
     "k8s_connection_health": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_cluster_overview": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_namespace_overview": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_rbac_check": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_agent_status": {
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false,
@@ -209,18 +141,6 @@
       }
     },
     "k8s_list_pods": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_get_pod": {
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false,
@@ -280,66 +200,6 @@
         "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
       }
     },
-    "k8s_get_rollout_status": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_show_unhealthy_pods": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_analyze_workload": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_describe_pod": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "k8s_debug_pod": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
     "grafana_list_dashboards": {
       "annotations": {
         "readOnlyHint": true,
@@ -364,31 +224,7 @@
         "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
       }
     },
-    "grafana_extract_panel_queries": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
     "grafana_metrics_query": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "grafana_metrics_query_range": {
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false,
@@ -460,30 +296,6 @@
         "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
       }
     },
-    "argocd_get_sync_history": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "argocd_get_last_operation": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
     "argocd_find_recent_deployments": {
       "annotations": {
         "readOnlyHint": true,
@@ -509,18 +321,6 @@
       }
     },
     "grafana_get_panel_view": {
-      "annotations": {
-        "readOnlyHint": true,
-        "openWorldHint": false,
-        "destructiveHint": false
-      },
-      "justifications": {
-        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
-        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
-        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
-      }
-    },
-    "incidentflow_auth_status": {
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false,
@@ -604,48 +404,28 @@
         "destructive_justification": "This tool does not delete, overwrite, or modify any Grafana configuration, dashboards, or data; it only reports connection health."
       }
     },
-    "guide_me": {
+    "logs_list_sources": {
       "annotations": {
         "readOnlyHint": true,
         "openWorldHint": false,
         "destructiveHint": false
       },
       "justifications": {
-        "read_only_justification": "This tool deterministically routes an integration question to curated, read-only setup guidance. It never accepts, returns, or stores secrets and cannot make changes.",
-        "open_world_justification": "This tool is limited to IncidentFlow's curated integration guidance and public documentation sources.",
-        "destructive_justification": "This tool does not delete, overwrite, or modify anything; it only returns guidance."
-      }
-    },
-    "logs_list_sources": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
-      "justifications": {
         "read_only_justification": "This tool lists configured workspace log sources without returning credentials or changing their configuration.",
         "open_world_justification": "This tool is limited to log sources configured in the connected IncidentFlow workspace.",
         "destructive_justification": "This tool does not create, change, or delete log sources or upstream data."
       }
     },
-    "logs_connection_health": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
-      "justifications": {
-        "read_only_justification": "This tool checks one configured log source with a read-only health probe.",
-        "open_world_justification": "This tool is limited to one configured log source in the connected IncidentFlow workspace.",
-        "destructive_justification": "This tool does not change the log source or upstream logging platform."
-      }
-    },
     "logs_query": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
       "justifications": {
         "read_only_justification": "This tool reads bounded, redacted log entries from a configured workspace source.",
         "open_world_justification": "This tool is limited to configured workspace log sources, structured filters, and bounded time ranges.",
         "destructive_justification": "This tool does not change log sources, log retention, or upstream data."
-      }
-    },
-    "logs_get_context": {
-      "annotations": {"readOnlyHint": true, "openWorldHint": false, "destructiveHint": false},
-      "justifications": {
-        "read_only_justification": "This tool reads bounded, redacted log context around a requested timestamp.",
-        "open_world_justification": "This tool is limited to one configured workspace log source and its allowed scope.",
-        "destructive_justification": "This tool does not change log sources or upstream log data."
       }
     },
     "integration_guide": {
@@ -658,6 +438,66 @@
         "read_only_justification": "This tool returns curated, documentation-backed setup guidance and read-only doc sources. It never accepts, returns, or stores secrets and cannot make any changes.",
         "open_world_justification": "This tool is limited to IncidentFlow public documentation and curated per-integration guidance and does not take actions outside those boundaries.",
         "destructive_justification": "This tool does not delete, overwrite, or modify anything; command templates are informational and contain only placeholders."
+      }
+    },
+    "incidentflow_status": {
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
+      "justifications": {
+        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
+        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
+        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
+      }
+    },
+    "slack_alert_thread": {
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
+      "justifications": {
+        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
+        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
+        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
+      }
+    },
+    "k8s_overview": {
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
+      "justifications": {
+        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
+        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
+        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
+      }
+    },
+    "k8s_inspect_pod": {
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
+      "justifications": {
+        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
+        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
+        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
+      }
+    },
+    "k8s_workload": {
+      "annotations": {
+        "readOnlyHint": true,
+        "openWorldHint": false,
+        "destructiveHint": false
+      },
+      "justifications": {
+        "read_only_justification": "This tool retrieves or computes operational information and returns structured IncidentFlow context without modifying Kubernetes resources, Slack messages, Grafana data, provider status, or any external system.",
+        "open_world_justification": "This tool is limited to the connected IncidentFlow workspace, approved integrations, or IncidentFlow semantic memory and does not take actions outside those boundaries.",
+        "destructive_justification": "This tool does not delete, overwrite external systems, restart workloads, scale resources, patch configuration, send messages, or perform irreversible actions."
       }
     }
   },
@@ -682,7 +522,7 @@
       "description": "Read Slack alert context and summarize the related incident thread.",
       "user_prompt": "Look at the latest production alert in our Slack alert channel and summarize the related thread for incident context.",
       "file_attachment_urls": null,
-      "tools_triggered": "slack_alerts_list, incident_thread_summary",
+      "tools_triggered": "slack_alerts_list, slack_alert_thread",
       "expected_output": "A read-only summary of the relevant Slack alert and thread, including hypotheses, decisions, links, commands mentioned by engineers, and possible resolution signals.",
       "expected_output_url": null
     },
@@ -690,7 +530,7 @@
       "description": "Find unhealthy Kubernetes pods through the connected IncidentFlow Kubernetes Agent.",
       "user_prompt": "Show me unhealthy pods in the production cluster and highlight crash loops, pending pods, failed pods, and recent restarts.",
       "file_attachment_urls": null,
-      "tools_triggered": "k8s_show_unhealthy_pods",
+      "tools_triggered": "k8s_list_pods",
       "expected_output": "A read-only Kubernetes health report listing unhealthy pods with namespace, status, readiness, restart count, and likely investigation hints.",
       "expected_output_url": null
     },
@@ -698,7 +538,7 @@
       "description": "Analyze one Kubernetes workload without modifying the cluster.",
       "user_prompt": "Analyze deployment/checkout-api in the production namespace and tell me whether the rollout and related pods look healthy.",
       "file_attachment_urls": null,
-      "tools_triggered": "k8s_analyze_workload",
+      "tools_triggered": "k8s_workload",
       "expected_output": "A read-only workload analysis covering rollout status, related pods, unhealthy signals, recent redacted logs when available, and recommended next inspection steps.",
       "expected_output_url": null
     }

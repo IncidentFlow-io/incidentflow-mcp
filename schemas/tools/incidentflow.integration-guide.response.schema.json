@@ -220,6 +220,18 @@
     "VerificationCheck": {
       "additionalProperties": false,
       "properties": {
+        "arguments": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "command": {
           "anyOf": [
             {

@@ -98,10 +98,14 @@ def register_argocd_tools(
         integration_id: str | None = None,
         response_mode: Literal["compact", "full"] = "compact",
         history_limit: Annotated[int, Field(ge=1, le=20)] = 5,
+        include: list[Literal["sync_history", "last_operation"]] | None = None,
+        sync_history_limit: Annotated[int, Field(ge=1, le=100)] = 20,
+        resource_limit: Annotated[int, Field(ge=1, le=200)] = 10,
     ) -> dict[str, Any]:
         guard = await ctx.resolve_tool_guard("argocd_get_application")
         if isinstance(guard, str):
             return structured_guard_error(guard)
+        sections = set(include or ())
         try:
             result = await argocd_tools.argocd_get_application(
                 _argocd_client(),
@@ -110,9 +114,27 @@ def register_argocd_tools(
                 response_mode=response_mode,
                 history_limit=history_limit,
             )
+            payload = result.model_dump(mode="json")
+            if "sync_history" in sections:
+                history = await argocd_tools.argocd_get_sync_history(
+                    _argocd_client(),
+                    name=name,
+                    integration_id=integration_id,
+                    limit=sync_history_limit,
+                )
+                payload["sync_history"] = history.model_dump(mode="json")
+            if "last_operation" in sections:
+                operation = await argocd_tools.argocd_get_last_operation(
+                    _argocd_client(),
+                    name=name,
+                    integration_id=integration_id,
+                    response_mode=response_mode,
+                    resource_limit=resource_limit,
+                )
+                payload["last_operation"] = operation.model_dump(mode="json")
         except httpx.HTTPStatusError as exc:
             return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
-        return result.model_dump(mode="json")
+        return payload
 
     @ctx.mcp.tool(**ctx.metadata("argocd_get_application_resources"))
     async def argocd_get_application_resources(
@@ -131,60 +153,6 @@ def register_argocd_tools(
                 integration_id=integration_id,
                 limit=limit,
                 response_mode=response_mode,
-            )
-        except httpx.HTTPStatusError as exc:
-            return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
-        return result.model_dump(mode="json")
-
-    @ctx.mcp.tool(**ctx.metadata("argocd_get_sync_history"))
-    async def argocd_get_sync_history(
-        name: Annotated[str, Field(min_length=1)],
-        integration_id: str | None = None,
-        limit: Annotated[int, Field(ge=1, le=100)] = 20,
-    ) -> dict[str, Any]:
-        guard = await ctx.resolve_tool_guard("argocd_get_sync_history")
-        if isinstance(guard, str):
-            return structured_guard_error(guard)
-        try:
-            result = await argocd_tools.argocd_get_sync_history(
-                _argocd_client(), name=name, integration_id=integration_id, limit=limit
-            )
-        except httpx.HTTPStatusError as exc:
-            return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
-        return result.model_dump(mode="json")
-
-    @ctx.mcp.tool(**ctx.metadata("argocd_get_last_operation"))
-    async def argocd_get_last_operation(
-        name: Annotated[str, Field(min_length=1)],
-        integration_id: str | None = None,
-        response_mode: Annotated[
-            Literal["compact", "full"],
-            Field(
-                description=(
-                    "compact (default): phase, revision, timing, message, per-status resource "
-                    "counts, and only resources that did not sync. full: every resource result."
-                )
-            ),
-        ] = "compact",
-        resource_limit: Annotated[
-            int,
-            Field(
-                ge=1,
-                le=200,
-                description="Compact mode: maximum number of problem resources to return.",
-            ),
-        ] = 10,
-    ) -> dict[str, Any]:
-        guard = await ctx.resolve_tool_guard("argocd_get_last_operation")
-        if isinstance(guard, str):
-            return structured_guard_error(guard)
-        try:
-            result = await argocd_tools.argocd_get_last_operation(
-                _argocd_client(),
-                name=name,
-                integration_id=integration_id,
-                response_mode=response_mode,
-                resource_limit=resource_limit,
             )
         except httpx.HTTPStatusError as exc:
             return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")

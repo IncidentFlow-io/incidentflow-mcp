@@ -25,9 +25,7 @@ class PlatformIncidentsClient:
         return await self._request("/api/v1/incidents/" + quote(incident_id, safe=""))
 
     async def get_timeline(self, incident_id: str) -> dict[str, Any]:
-        return await self._request(
-            "/api/v1/incidents/" + quote(incident_id, safe="") + "/timeline"
-        )
+        return await self._request("/api/v1/incidents/" + quote(incident_id, safe="") + "/timeline")
 
     async def _request(self, path: str) -> dict[str, Any]:
         async with httpx.AsyncClient(timeout=self._timeout) as client:

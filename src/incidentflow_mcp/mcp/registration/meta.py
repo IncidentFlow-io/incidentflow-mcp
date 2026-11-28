@@ -24,13 +24,11 @@ from incidentflow_mcp.tools.registry import get_tool_specs
 from incidentflow_mcp.version import resolve_service_version
 
 _CAPABILITIES_TOOL_NAME = "incidentflow_capabilities"
-_VERSION_TOOL_NAME = "mcp_version"
-_AUTH_STATUS_TOOL_NAME = "incidentflow_auth_status"
+_STATUS_TOOL_NAME = "incidentflow_status"
 _INTEGRATIONS_STATUS_TOOL_NAME = "incidentflow_integrations_status"
 _META_TOOL_NAMES = {
     _CAPABILITIES_TOOL_NAME,
-    _VERSION_TOOL_NAME,
-    _AUTH_STATUS_TOOL_NAME,
+    _STATUS_TOOL_NAME,
     _INTEGRATIONS_STATUS_TOOL_NAME,
 }
 _SERVER_DESCRIPTION = "HTTP-based MCP server for IncidentFlow AI-powered incident management."
@@ -39,23 +37,16 @@ _CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "kubernetes",
         "Kubernetes",
         (
-            "k8s_agent_status",
             "k8s_connection_health",
-            "k8s_cluster_overview",
-            "k8s_namespace_overview",
+            "k8s_overview",
             "k8s_list_namespaces",
             "k8s_list_pods",
-            "k8s_show_unhealthy_pods",
-            "k8s_get_pod",
-            "k8s_describe_pod",
-            "k8s_debug_pod",
+            "k8s_inspect_pod",
             "k8s_get_pod_logs",
             "k8s_list_events",
             "k8s_list_deployments",
-            "k8s_get_rollout_status",
-            "k8s_analyze_workload",
+            "k8s_workload",
             "k8s_list_services",
-            "k8s_rbac_check",
         ),
     ),
     (
@@ -66,8 +57,6 @@ _CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "argocd_list_applications",
             "argocd_get_application",
             "argocd_get_application_resources",
-            "argocd_get_sync_history",
-            "argocd_get_last_operation",
             "argocd_find_recent_deployments",
             "argocd_analyze_application",
         ),
@@ -79,9 +68,7 @@ _CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "grafana_connection_health",
             "grafana_list_dashboards",
             "grafana_get_dashboard",
-            "grafana_extract_panel_queries",
             "grafana_metrics_query",
-            "grafana_metrics_query_range",
             "analyze_dashboard_health",
             "grafana_get_panel_view",
         ),
@@ -91,8 +78,7 @@ _CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Slack / Incidents",
         (
             "slack_alerts_list",
-            "slack_alert_thread_get",
-            "incident_thread_summary",
+            "slack_alert_thread",
             "incident_summary",
             "correlate_alerts",
             "external_status_check",
@@ -112,7 +98,6 @@ _CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "knowledge",
         "Knowledge",
         (
-            "guide_me",
             "integration_guide",
             "public_knowledge_search",
             "private_knowledge_search",
@@ -125,9 +110,7 @@ _CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         "Logs",
         (
             "logs_list_sources",
-            "logs_connection_health",
             "logs_query",
-            "logs_get_context",
         ),
     ),
 )
@@ -408,16 +391,15 @@ def register_meta_tools(ctx: ToolRegistrationContext) -> None:
     ) -> dict[str, Any]:
         return _incidentflow_capabilities_payload(response_mode=response_mode, category=category)
 
-    @ctx.mcp.tool(**ctx.metadata("mcp_version"))
-    async def mcp_version() -> dict[str, Any]:
-        return _mcp_version_payload(ctx.settings)
-
-    @ctx.mcp.tool(**ctx.metadata("incidentflow_auth_status"))
-    async def incidentflow_auth_status() -> dict[str, Any]:
-        return await _incidentflow_auth_status_payload(
-            settings=ctx.settings,
-            principal=ctx.principal(),
-        )
+    @ctx.mcp.tool(**ctx.metadata("incidentflow_status"))
+    async def incidentflow_status() -> dict[str, Any]:
+        return {
+            "server": _mcp_version_payload(ctx.settings),
+            "auth": await _incidentflow_auth_status_payload(
+                settings=ctx.settings,
+                principal=ctx.principal(),
+            ),
+        }
 
     @ctx.mcp.tool(**ctx.metadata("incidentflow_integrations_status"))
     async def incidentflow_integrations_status() -> dict[str, Any]:

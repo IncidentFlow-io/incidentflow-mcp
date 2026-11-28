@@ -73,7 +73,7 @@ def _error_result(tool_name: str, fields: dict[str, Any], request_id: str) -> Ca
     )
 
 
-def _nested_kubernetes_failure(result: Any) -> dict[str, Any] | None:
+def nested_kubernetes_failure(result: Any) -> dict[str, Any] | None:
     """Hoist agent command failures into the canonical MCP error envelope."""
 
     if not isinstance(result, dict) or str(result.get("status", "")).lower() not in {
@@ -183,14 +183,12 @@ async def run_tool_with_structured_errors(
     if tool.name in {
         "k8s_list_namespaces",
         "k8s_list_pods",
-        "k8s_get_pod",
         "k8s_get_pod_logs",
         "k8s_list_events",
         "k8s_list_deployments",
         "k8s_list_services",
-        "k8s_get_rollout_status",
     }:
-        nested_failure = _nested_kubernetes_failure(result)
+        nested_failure = nested_kubernetes_failure(result)
         if nested_failure is not None:
             return _error_result(tool.name, nested_failure, request_id)
 

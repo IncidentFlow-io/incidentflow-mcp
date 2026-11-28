@@ -77,7 +77,7 @@ paths:
       tags:
       - ops
       summary: Service + contract version
-      description: "Unauthenticated version/contract block \u2014 no secrets. Mirrors mcp_version."
+      description: Unauthenticated version/contract block, no secrets. Mirrors incidentflow_status.
       operationId: version_version_get
       responses:
         '200':
@@ -787,21 +787,70 @@ components:
             or knowledge.
       required: []
       title: incidentflow_capabilitiesArguments
-    mcp_versionArguments:
-      type: object
-      properties: {}
-      required: []
-      title: mcp_versionArguments
-    incidentflow_auth_statusArguments:
-      type: object
-      properties: {}
-      additionalProperties: false
-      title: incidentflow_auth_statusArguments
     incidentflow_integrations_statusArguments:
       type: object
       properties: {}
       additionalProperties: false
       title: incidentflow_integrations_statusArguments
+    integration_guideArguments:
+      type: object
+      properties:
+        integration:
+          type: string
+          enum:
+          - kubernetes
+          - slack
+          - grafana
+          - argocd
+          description: Which integration the guide is for.
+        goal:
+          type: string
+          enum:
+          - install
+          - configure
+          - verify
+          - upgrade
+          - troubleshoot
+          - uninstall
+          description: What the user is trying to do.
+        question:
+          type: string
+          description: Free-text integration question, used when integration or goal is not yet clear.
+        method:
+          type: string
+          description: Optional installation or connection method. Available values depend on the integration
+            (e.g. helm/argocd/terraform/flux/raw_yaml for Kubernetes; oauth for Slack; service_account
+            for Grafana; api_token for Argo CD).
+        environment:
+          type: string
+          description: Optional environment label such as production or staging.
+        version:
+          type: string
+          description: Optional product version to scope documentation sources.
+        problem:
+          type: string
+          description: Optional problem description for troubleshoot goals.
+          maxLength: 2000
+        context:
+          type: object
+          description: Optional non-secret integration parameters (e.g. cluster_identifier, namespace).
+            For Kubernetes verify, set helm_install_completed=true only after the user selected Verify
+            or confirmed Helm completed. Never include tokens or credentials.
+          additionalProperties:
+            type:
+            - string
+            - number
+            - boolean
+            - 'null'
+        response_mode:
+          type: string
+          enum:
+          - compact
+          - full
+          default: compact
+          description: full returns more documentation sources.
+      required: []
+      title: integration_guideArguments
     public_knowledge_searchArguments:
       type: object
       properties:
@@ -821,6 +870,17 @@ components:
           - faq
           - api_reference
           description: Optional public document type filter.
+        integration:
+          type: string
+          enum:
+          - kubernetes
+          - slack
+          - grafana
+          - argocd
+          description: Restrict results to one integration's documentation.
+        component:
+          type: string
+          description: Optional component filter, for example k8s-agent.
         response_mode:
           type: string
           enum:
@@ -1138,82 +1198,6 @@ components:
             is configured.
       required: []
       title: slack_alerts_listArguments
-    slack_alert_thread_getArguments:
-      type: object
-      properties:
-        channel_id:
-          type: string
-          description: Slack channel ID containing the alert message.
-        message_ts:
-          type: string
-          description: Slack root message timestamp or thread_ts.
-        include_root:
-          type: boolean
-          default: true
-          description: Include parsed root alert details in the response.
-        include_raw:
-          type: boolean
-          default: false
-          description: 'Include unfiltered raw Slack message text in the root alert. Default false returns
-            a compact response: IPs are redacted and commands are extracted into extracted_commands instead.'
-        max_replies:
-          type: integer
-          default: 50
-          minimum: 0
-          maximum: 200
-          description: Maximum Slack thread replies to fetch.
-        workspace_id:
-          type: string
-          description: Workspace scope for platform Slack mode. Optional when INCIDENTFLOW_WORKSPACE_ID
-            is configured.
-      required:
-      - channel_id
-      - message_ts
-      title: slack_alert_thread_getArguments
-    incident_thread_summaryArguments:
-      type: object
-      properties:
-        channel_id:
-          type: string
-          description: Slack channel ID containing the thread.
-        thread_ts:
-          type: string
-          description: Slack thread timestamp.
-        alert_context:
-          type: object
-          properties:
-            alert_name:
-              type: string
-              description: Alert name from the root Slack alert.
-            name:
-              type: string
-              description: Alternative alert name field.
-            summary:
-              type: string
-              description: Short alert or incident summary.
-            service:
-              type: string
-              description: Affected service name.
-            severity:
-              type: string
-              description: Alert severity.
-            status:
-              type: string
-              description: Alert status.
-            labels:
-              type: object
-              additionalProperties:
-                type: string
-              description: Alert labels copied from Grafana, Alertmanager, or IncidentFlow.
-          description: Optional alert or incident context to shape the summary title/root-cause hints.
-        workspace_id:
-          type: string
-          description: Workspace scope for platform Slack mode. Optional when INCIDENTFLOW_WORKSPACE_ID
-            is configured.
-      required:
-      - channel_id
-      - thread_ts
-      title: incident_thread_summaryArguments
     k8s_connection_healthArguments:
       type: object
       properties:
@@ -1226,6 +1210,14 @@ components:
         cluster_id:
           type: string
           description: Internal/debug override. Usually omit this.
+        include_agent_status:
+          type: boolean
+          default: false
+          description: Add the agent registry status under agent.
+        include_rbac:
+          type: boolean
+          default: false
+          description: Add the read-only permission check under rbac.
         timeout_seconds:
           type: integer
           default: 30
@@ -1234,89 +1226,6 @@ components:
       required: []
       additionalProperties: false
       title: k8s_connection_healthArguments
-    k8s_cluster_overviewArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required: []
-      additionalProperties: false
-      title: k8s_cluster_overviewArguments
-    k8s_namespace_overviewArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        namespace:
-          type: string
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required:
-      - namespace
-      additionalProperties: false
-      title: k8s_namespace_overviewArguments
-    k8s_rbac_checkArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required: []
-      additionalProperties: false
-      title: k8s_rbac_checkArguments
-    k8s_agent_statusArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required: []
-      additionalProperties: false
-      title: k8s_agent_statusArguments
     k8s_list_namespacesArguments:
       type: object
       properties:
@@ -1351,6 +1260,22 @@ components:
           description: Internal/debug override. Usually omit this.
         namespace:
           type: string
+        only_unhealthy:
+          type: boolean
+          default: false
+          description: Return only unhealthy pods with a diagnosis for each.
+        consistency:
+          type: string
+          enum:
+          - cached
+          - fresh
+          default: cached
+          description: Use a recent cache snapshot or force a live Kubernetes LIST.
+        max_staleness_seconds:
+          type: integer
+          minimum: 1
+          maximum: 5
+          description: Maximum confirmed cache age for cached reads.
         include_labels:
           type: boolean
           default: false
@@ -1377,53 +1302,6 @@ components:
       required: []
       additionalProperties: false
       title: k8s_list_podsArguments
-    k8s_get_podArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        namespace:
-          type: string
-        pod:
-          type: string
-        detail_level:
-          type: string
-          enum:
-          - summary
-          - standard
-          - debug
-          default: summary
-          description: summary=health basics only; standard=with events for this pod; debug=standard plus
-            raw agent response structure
-        include_labels:
-          type: boolean
-          default: false
-          description: Include Kubernetes labels in the response.
-        include_images:
-          type: boolean
-          default: true
-          description: Include container image name:tag in the response.
-        include_node:
-          type: boolean
-          default: true
-          description: Include the node name the pod is scheduled on.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required:
-      - namespace
-      - pod
-      additionalProperties: false
-      title: k8s_get_podArguments
     k8s_get_pod_logsArguments:
       type: object
       properties:
@@ -1573,184 +1451,15 @@ components:
       required: []
       additionalProperties: false
       title: k8s_list_servicesArguments
-    k8s_get_rollout_statusArguments:
+    grafana_connection_healthArguments:
       type: object
       properties:
-        environment:
+        workspace_id:
           type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        namespace:
-          type: string
-        deployment:
-          type: string
-          description: Deployment name. Use 'workload' as an alias if preferred.
-        workload:
-          type: string
-          description: Alias for 'deployment'. Provide one or the other, not both.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required:
-      - namespace
-      additionalProperties: false
-      title: k8s_get_rollout_statusArguments
-    k8s_show_unhealthy_podsArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        namespace:
-          type: string
-        include_memory_context:
-          type: boolean
-          default: false
-          description: Attach semantic memory/runbook context. Off by default for this status/list tool
-            to keep routine output focused.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
+          description: Workspace scope. Optional when the token has workspace scope or INCIDENTFLOW_WORKSPACE_ID
+            is configured.
       required: []
-      additionalProperties: false
-      title: k8s_show_unhealthy_podsArguments
-    k8s_analyze_workloadArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        namespace:
-          type: string
-        workload:
-          type: string
-          description: Deployment or Pod name to inspect, for example checkout-api or checkout-api-7f9c6d7d8b-abcde.
-            Do not include kind/ prefixes.
-        tail_lines:
-          type: integer
-          default: 100
-          minimum: 1
-          maximum: 1000
-        include_memory_context:
-          type: boolean
-          default: true
-          description: Attach relevant runbook/RCA/postmortem context when the workload looks unhealthy.
-            Enabled by default for investigation workflows.
-        include_raw_logs:
-          type: boolean
-          default: false
-          description: Include compact raw log lines under data.raw_logs. Off by default; the tool normally
-            returns log_analysis only.
-        exclude_loggers:
-          type: array
-          items:
-            type: string
-          description: Additional logger or substring patterns to classify as internal_debug and hide
-            from top application patterns, for example httpcore.*.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required:
-      - namespace
-      - workload
-      additionalProperties: false
-      title: k8s_analyze_workloadArguments
-    k8s_describe_podArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        namespace:
-          type: string
-        pod:
-          type: string
-        include_details:
-          type: boolean
-          default: false
-          description: Include lower-level pod details such as node, pod IP, probes, and resource requests/limits.
-            Off by default for compact output.
-        include_memory_context:
-          type: boolean
-          default: false
-          description: Attach relevant runbook/RCA/postmortem context when current pod issues are detected.
-            Off by default for compact inspect calls.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required:
-      - namespace
-      - pod
-      additionalProperties: false
-      title: k8s_describe_podArguments
-    k8s_debug_podArguments:
-      type: object
-      properties:
-        environment:
-          type: string
-          description: Optional environment selector, e.g. production, staging, or dev.
-        cluster_name:
-          type: string
-          description: Optional cluster name or alias selector.
-        cluster_id:
-          type: string
-          description: Internal/debug override. Usually omit this.
-        namespace:
-          type: string
-        pod:
-          type: string
-        tail_lines:
-          type: integer
-          default: 100
-          minimum: 1
-          maximum: 500
-          description: Log lines to fetch for diagnosis.
-        include_memory_context:
-          type: boolean
-          default: true
-          description: Attach relevant runbook/RCA/postmortem context when current pod issues are detected.
-            Enabled by default for debug workflows.
-        timeout_seconds:
-          type: integer
-          default: 30
-          minimum: 1
-          maximum: 60
-      required:
-      - namespace
-      - pod
-      additionalProperties: false
-      title: k8s_debug_podArguments
+      title: grafana_connection_healthArguments
     grafana_list_dashboardsArguments:
       type: object
       properties:
@@ -1782,21 +1491,13 @@ components:
           minimum: 1
           maximum: 100
           description: Maximum panels returned in compact mode.
+        include_queries:
+          type: boolean
+          default: false
+          description: Add the PromQL expressions of the panels as panel_queries.
       required:
       - dashboard_uid
       title: grafana_get_dashboardArguments
-    grafana_extract_panel_queriesArguments:
-      type: object
-      properties:
-        dashboard_uid:
-          type: string
-          description: Grafana dashboard UID, URL slug, or exact allow-listed title.
-        workspace_id:
-          type: string
-          description: Optional workspace scope.
-      required:
-      - dashboard_uid
-      title: grafana_extract_panel_queriesArguments
     grafana_metrics_queryArguments:
       type: object
       properties:
@@ -1809,6 +1510,15 @@ components:
         time:
           type: string
           description: Optional evaluation time (RFC3339 or unix seconds).
+        start:
+          type: string
+          description: Range start (RFC3339, unix seconds, or now-1h). Range only.
+        end:
+          type: string
+          description: Range end (RFC3339, unix seconds, or now). Range only.
+        step:
+          type: string
+          description: Range resolution step, for example 30s or 1m. Range only.
         workspace_id:
           type: string
           description: Optional workspace scope.
@@ -1835,53 +1545,6 @@ components:
       - datasource_uid
       - query
       title: grafana_metrics_queryArguments
-    grafana_metrics_query_rangeArguments:
-      type: object
-      properties:
-        datasource_uid:
-          type: string
-          description: Grafana datasource uid.
-        query:
-          type: string
-          description: PromQL expression.
-        start:
-          type: string
-          description: Range start (RFC3339/unix/now-6h).
-        end:
-          type: string
-          description: Range end (RFC3339/unix/now).
-        step:
-          type: string
-          description: Step, e.g. '30s' or seconds.
-        workspace_id:
-          type: string
-          description: Optional workspace scope.
-        response_mode:
-          type: string
-          enum:
-          - compact
-          - full
-          default: compact
-          description: compact trims series/samples; full returns API payload.
-        max_series:
-          type: integer
-          default: 20
-          minimum: 1
-          maximum: 100
-          description: Maximum metric series in compact mode.
-        max_points:
-          type: integer
-          default: 120
-          minimum: 1
-          maximum: 1000
-          description: Maximum samples per series in compact mode.
-      required:
-      - datasource_uid
-      - query
-      - start
-      - end
-      - step
-      title: grafana_metrics_query_rangeArguments
     analyze_dashboard_healthArguments:
       type: object
       properties:
@@ -1935,11 +1598,13 @@ components:
       properties:
         dashboard_uid:
           type: string
-          description: Grafana dashboard UID, URL slug, or exact allow-listed title.
+          description: Grafana dashboard UID, URL slug, or exact allow-listed title. Find it with grafana_list_dashboards
+            when unknown.
         panel_id:
           type: integer
           minimum: 1
-          description: Grafana panel id.
+          description: Grafana panel id of one timeseries panel. Find it with grafana_get_dashboard when
+            unknown.
         start:
           type: string
           default: now-1h
@@ -2031,6 +1696,26 @@ components:
           minimum: 1
           maximum: 20
           description: Maximum history entries in compact mode.
+        include:
+          type: array
+          items:
+            type: string
+            enum:
+            - sync_history
+            - last_operation
+          description: Extra sections to add to the application details.
+        sync_history_limit:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+          description: Maximum entries in sync_history.
+        resource_limit:
+          type: integer
+          default: 10
+          minimum: 1
+          maximum: 200
+          description: 'Compact last_operation: maximum problem resources returned.'
       required:
       - name
       title: argocd_get_applicationArguments
@@ -2059,35 +1744,6 @@ components:
       required:
       - name
       title: argocd_get_application_resourcesArguments
-    argocd_get_sync_historyArguments:
-      type: object
-      properties:
-        name:
-          type: string
-          description: Argo CD application name.
-        integration_id:
-          type: string
-          description: Optional integration id.
-        limit:
-          type: integer
-          default: 20
-          minimum: 1
-          maximum: 100
-      required:
-      - name
-      title: argocd_get_sync_historyArguments
-    argocd_get_last_operationArguments:
-      type: object
-      properties:
-        name:
-          type: string
-          description: Argo CD application name.
-        integration_id:
-          type: string
-          description: Optional integration id.
-      required:
-      - name
-      title: argocd_get_last_operationArguments
     argocd_find_recent_deploymentsArguments:
       type: object
       properties:
@@ -2132,6 +1788,246 @@ components:
       required:
       - name
       title: argocd_analyze_applicationArguments
+    incidentflow_statusArguments:
+      type: object
+      properties: {}
+      required: []
+      title: incidentflow_statusArguments
+    k8s_overviewArguments:
+      type: object
+      properties:
+        environment:
+          type: string
+          description: Optional environment selector, e.g. production, staging, or dev.
+        cluster_name:
+          type: string
+          description: Optional cluster name or alias selector.
+        cluster_id:
+          type: string
+          description: Internal/debug override. Usually omit this.
+        namespace:
+          type: string
+        timeout_seconds:
+          type: integer
+          default: 30
+          minimum: 1
+          maximum: 60
+      required: []
+      additionalProperties: false
+      title: k8s_overviewArguments
+    k8s_inspect_podArguments:
+      type: object
+      properties:
+        environment:
+          type: string
+          description: Optional environment selector, e.g. production, staging, or dev.
+        cluster_name:
+          type: string
+          description: Optional cluster name or alias selector.
+        cluster_id:
+          type: string
+          description: Internal/debug override. Usually omit this.
+        namespace:
+          type: string
+        pod:
+          type: string
+        detail:
+          type: string
+          enum:
+          - status
+          - describe
+          - debug
+          default: describe
+          description: Depth of the inspection.
+        include_details:
+          type: boolean
+          default: false
+          description: 'status: include this pod''s events. describe: include node, pod IP, probes and
+            resources. debug: include the full evidence instead of counts.'
+        tail_lines:
+          type: integer
+          default: 100
+          minimum: 1
+          maximum: 500
+          description: 'debug only: log lines to fetch for diagnosis.'
+        include_memory_context:
+          type: boolean
+          default: false
+          description: 'describe and debug: attach relevant runbook/RCA/postmortem context when current
+            pod issues are detected.'
+        timeout_seconds:
+          type: integer
+          default: 30
+          minimum: 1
+          maximum: 60
+      required:
+      - namespace
+      - pod
+      additionalProperties: false
+      title: k8s_inspect_podArguments
+    k8s_workloadArguments:
+      type: object
+      properties:
+        environment:
+          type: string
+          description: Optional environment selector, e.g. production, staging, or dev.
+        cluster_name:
+          type: string
+          description: Optional cluster name or alias selector.
+        cluster_id:
+          type: string
+          description: Internal/debug override. Usually omit this.
+        namespace:
+          type: string
+        workload:
+          type: string
+          description: Deployment or Pod name to inspect, for example checkout-api or checkout-api-7f9c6d7d8b-abcde.
+            Do not include kind/ prefixes.
+        detail:
+          type: string
+          enum:
+          - rollout
+          - analyze
+          default: analyze
+          description: Depth of the inspection.
+        tail_lines:
+          type: integer
+          default: 100
+          minimum: 1
+          maximum: 1000
+        include_memory_context:
+          type: boolean
+          default: true
+          description: 'analyze: attach relevant runbook/RCA/postmortem context when the workload looks
+            unhealthy.'
+        include_raw_logs:
+          type: boolean
+          default: false
+          description: 'analyze: include compact raw log lines under data.raw_logs.'
+        exclude_loggers:
+          type: array
+          items:
+            type: string
+          description: 'analyze: logger or substring patterns to classify as internal_debug and hide from
+            top application patterns, for example httpcore.*.'
+        timeout_seconds:
+          type: integer
+          default: 30
+          minimum: 1
+          maximum: 60
+      required:
+      - namespace
+      - workload
+      additionalProperties: false
+      title: k8s_workloadArguments
+    slack_alert_threadArguments:
+      type: object
+      properties:
+        channel_id:
+          type: string
+          description: Slack channel ID containing the alert message.
+        thread_ts:
+          type: string
+          description: Slack root message timestamp (thread_ts).
+        mode:
+          type: string
+          enum:
+          - summary
+          - raw
+          default: summary
+          description: summary for an overview, raw for the parsed messages.
+        alert_context:
+          type: object
+          properties:
+            alert_name:
+              type: string
+              description: Alert name from the root Slack alert.
+            name:
+              type: string
+              description: Alternative alert name field.
+            summary:
+              type: string
+              description: Short alert or incident summary.
+            service:
+              type: string
+              description: Affected service name.
+            severity:
+              type: string
+              description: Alert severity.
+            status:
+              type: string
+              description: Alert status.
+            labels:
+              type: object
+              additionalProperties:
+                type: string
+              description: Alert labels copied from Grafana, Alertmanager, or IncidentFlow.
+          description: 'summary: optional alert or incident context to shape the title/root-cause hints.'
+        include_root:
+          type: boolean
+          default: true
+          description: 'raw: include parsed root alert details.'
+        include_raw:
+          type: boolean
+          default: false
+          description: 'raw: include unfiltered root message text. Default false redacts IPs and extracts
+            commands into extracted_commands.'
+        max_replies:
+          type: integer
+          default: 50
+          minimum: 0
+          maximum: 200
+          description: 'raw: maximum Slack thread replies to fetch.'
+        workspace_id:
+          type: string
+          description: Workspace scope for platform Slack mode. Optional when INCIDENTFLOW_WORKSPACE_ID
+            is configured.
+      required:
+      - channel_id
+      - thread_ts
+      title: slack_alert_threadArguments
+    investigation_listArguments:
+      type: object
+      properties:
+        needs_attention:
+          type: boolean
+        limit:
+          type: integer
+          default: 20
+          minimum: 1
+          maximum: 100
+      required: []
+      title: investigation_listArguments
+    investigation_getArguments:
+      type: object
+      properties:
+        investigation_id:
+          type: string
+          minLength: 1
+      required:
+      - investigation_id
+      title: investigation_getArguments
+    investigation_continueArguments:
+      type: object
+      properties:
+        investigation_id:
+          type: string
+          minLength: 1
+        reason:
+          type: string
+          maxLength: 1000
+      required:
+      - investigation_id
+      title: investigation_continueArguments
+    investigation_recheckArguments:
+      type: object
+      properties:
+        investigation_id:
+          type: string
+          minLength: 1
+      required:
+      - investigation_id
+      title: investigation_recheckArguments
     knowledge_upsertArguments:
       type: object
       properties:
@@ -2190,6 +2086,89 @@ components:
       - title
       - text
       title: knowledge_upsertArguments
+    logs_list_sourcesArguments:
+      type: object
+      properties:
+        include_health:
+          type: boolean
+          default: false
+          description: Run a health check for each source and add it as health.
+      required: []
+      title: logs_list_sourcesArguments
+    logs_queryArguments:
+      type: object
+      properties:
+        source_id:
+          type: string
+        time_range:
+          type: object
+          properties:
+            start:
+              type: string
+              format: date-time
+            end:
+              type: string
+              format: date-time
+          required:
+          - start
+          - end
+          additionalProperties: false
+        around:
+          type: string
+          format: date-time
+          description: Return bounded lines around this timestamp.
+        scope:
+          type: object
+          properties:
+            cluster:
+              type: string
+            environment:
+              type: string
+            namespace:
+              type: string
+            service:
+              type: string
+            workload:
+              type: string
+            pod:
+              type: string
+            container:
+              type: string
+          additionalProperties: false
+        filters:
+          type: object
+          properties:
+            contains:
+              type: array
+              items:
+                type: string
+            excludes:
+              type: array
+              items:
+                type: string
+            levels:
+              type: array
+              items:
+                type: string
+            labels:
+              type: object
+              additionalProperties:
+                type: string
+          additionalProperties: false
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 500
+          default: 100
+        direction:
+          type: string
+          enum:
+          - forward
+          - backward
+          default: backward
+      required:
+      - source_id
+      title: logs_queryArguments
     InitializeParams:
       type: object
       properties:
@@ -2292,28 +2271,6 @@ components:
           name:
             type: string
             enum:
-            - argocd_get_last_operation
-          arguments:
-            $ref: '#/components/schemas/argocd_get_last_operationArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
-            - argocd_get_sync_history
-          arguments:
-            $ref: '#/components/schemas/argocd_get_sync_historyArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
             - argocd_list_applications
           arguments:
             $ref: '#/components/schemas/argocd_list_applicationsArguments'
@@ -2347,9 +2304,9 @@ components:
           name:
             type: string
             enum:
-            - grafana_extract_panel_queries
+            - grafana_connection_health
           arguments:
-            $ref: '#/components/schemas/grafana_extract_panel_queriesArguments'
+            $ref: '#/components/schemas/grafana_connection_healthArguments'
       - type: object
         required:
         - name
@@ -2402,42 +2359,9 @@ components:
           name:
             type: string
             enum:
-            - grafana_metrics_query_range
-          arguments:
-            $ref: '#/components/schemas/grafana_metrics_query_rangeArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
             - incident_summary
           arguments:
             $ref: '#/components/schemas/incident_summaryArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
-            - incident_thread_summary
-          arguments:
-            $ref: '#/components/schemas/incident_thread_summaryArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
-            - incidentflow_auth_status
-          arguments:
-            $ref: '#/components/schemas/incidentflow_auth_statusArguments'
       - type: object
         required:
         - name
@@ -2468,9 +2392,9 @@ components:
           name:
             type: string
             enum:
-            - k8s_agent_status
+            - incidentflow_status
           arguments:
-            $ref: '#/components/schemas/k8s_agent_statusArguments'
+            $ref: '#/components/schemas/incidentflow_statusArguments'
       - type: object
         required:
         - name
@@ -2479,9 +2403,9 @@ components:
           name:
             type: string
             enum:
-            - k8s_analyze_workload
+            - integration_guide
           arguments:
-            $ref: '#/components/schemas/k8s_analyze_workloadArguments'
+            $ref: '#/components/schemas/integration_guideArguments'
       - type: object
         required:
         - name
@@ -2490,9 +2414,42 @@ components:
           name:
             type: string
             enum:
-            - k8s_cluster_overview
+            - investigation_continue
           arguments:
-            $ref: '#/components/schemas/k8s_cluster_overviewArguments'
+            $ref: '#/components/schemas/investigation_continueArguments'
+      - type: object
+        required:
+        - name
+        - arguments
+        properties:
+          name:
+            type: string
+            enum:
+            - investigation_get
+          arguments:
+            $ref: '#/components/schemas/investigation_getArguments'
+      - type: object
+        required:
+        - name
+        - arguments
+        properties:
+          name:
+            type: string
+            enum:
+            - investigation_list
+          arguments:
+            $ref: '#/components/schemas/investigation_listArguments'
+      - type: object
+        required:
+        - name
+        - arguments
+        properties:
+          name:
+            type: string
+            enum:
+            - investigation_recheck
+          arguments:
+            $ref: '#/components/schemas/investigation_recheckArguments'
       - type: object
         required:
         - name
@@ -2512,39 +2469,6 @@ components:
           name:
             type: string
             enum:
-            - k8s_debug_pod
-          arguments:
-            $ref: '#/components/schemas/k8s_debug_podArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
-            - k8s_describe_pod
-          arguments:
-            $ref: '#/components/schemas/k8s_describe_podArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
-            - k8s_get_pod
-          arguments:
-            $ref: '#/components/schemas/k8s_get_podArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
             - k8s_get_pod_logs
           arguments:
             $ref: '#/components/schemas/k8s_get_pod_logsArguments'
@@ -2556,9 +2480,9 @@ components:
           name:
             type: string
             enum:
-            - k8s_get_rollout_status
+            - k8s_inspect_pod
           arguments:
-            $ref: '#/components/schemas/k8s_get_rollout_statusArguments'
+            $ref: '#/components/schemas/k8s_inspect_podArguments'
       - type: object
         required:
         - name
@@ -2622,9 +2546,9 @@ components:
           name:
             type: string
             enum:
-            - k8s_namespace_overview
+            - k8s_overview
           arguments:
-            $ref: '#/components/schemas/k8s_namespace_overviewArguments'
+            $ref: '#/components/schemas/k8s_overviewArguments'
       - type: object
         required:
         - name
@@ -2633,20 +2557,9 @@ components:
           name:
             type: string
             enum:
-            - k8s_rbac_check
+            - k8s_workload
           arguments:
-            $ref: '#/components/schemas/k8s_rbac_checkArguments'
-      - type: object
-        required:
-        - name
-        - arguments
-        properties:
-          name:
-            type: string
-            enum:
-            - k8s_show_unhealthy_pods
-          arguments:
-            $ref: '#/components/schemas/k8s_show_unhealthy_podsArguments'
+            $ref: '#/components/schemas/k8s_workloadArguments'
       - type: object
         required:
         - name
@@ -2677,9 +2590,20 @@ components:
           name:
             type: string
             enum:
-            - mcp_version
+            - logs_list_sources
           arguments:
-            $ref: '#/components/schemas/mcp_versionArguments'
+            $ref: '#/components/schemas/logs_list_sourcesArguments'
+      - type: object
+        required:
+        - name
+        - arguments
+        properties:
+          name:
+            type: string
+            enum:
+            - logs_query
+          arguments:
+            $ref: '#/components/schemas/logs_queryArguments'
       - type: object
         required:
         - name
@@ -2710,9 +2634,9 @@ components:
           name:
             type: string
             enum:
-            - slack_alert_thread_get
+            - slack_alert_thread
           arguments:
-            $ref: '#/components/schemas/slack_alert_thread_getArguments'
+            $ref: '#/components/schemas/slack_alert_threadArguments'
       - type: object
         required:
         - name

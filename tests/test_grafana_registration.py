@@ -8,9 +8,7 @@ from incidentflow_mcp.tools.registry import get_tool_specs
 GRAFANA_TOOLS = {
     "grafana_list_dashboards",
     "grafana_get_dashboard",
-    "grafana_extract_panel_queries",
     "grafana_metrics_query",
-    "grafana_metrics_query_range",
     "analyze_dashboard_health",
     "grafana_get_panel_view",
 }
@@ -30,13 +28,14 @@ def test_registry_declares_grafana_tools() -> None:
 def test_required_inputs_declared() -> None:
     specs = {s.name: s for s in get_tool_specs()}
     assert specs["grafana_get_dashboard"].input_schema["required"] == ["dashboard_uid"]
-    assert specs["grafana_metrics_query_range"].input_schema["required"] == [
+    assert specs["grafana_metrics_query"].input_schema["required"] == [
         "datasource_uid",
         "query",
-        "start",
-        "end",
-        "step",
     ]
+    assert {"start", "end", "step"} <= set(
+        specs["grafana_metrics_query"].input_schema["properties"]
+    )
+    assert "include_queries" in specs["grafana_get_dashboard"].input_schema["properties"]
     assert specs["grafana_get_panel_view"].input_schema["required"] == [
         "dashboard_uid",
         "panel_id",
@@ -64,10 +63,6 @@ async def test_server_registers_grafana_tools() -> None:
     )
     assert tools["grafana_metrics_query"].inputSchema["properties"]["max_series"]["maximum"] == 100
     assert tools["grafana_metrics_query"].inputSchema["properties"]["max_points"]["maximum"] == 1000
-    assert (
-        tools["grafana_metrics_query_range"].inputSchema["properties"]["max_points"]["maximum"]
-        == 1000
-    )
     assert (
         tools["analyze_dashboard_health"].inputSchema["properties"]["panel_limit"]["maximum"] == 50
     )

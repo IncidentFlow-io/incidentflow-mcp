@@ -32,21 +32,16 @@ _ENVELOPE_KEYS = {
 # Meta tools are excluded from operational coverage accounting.
 _META_TOOLS = {
     "incidentflow_capabilities",
-    "mcp_version",
-    "incidentflow_auth_status",
+    "incidentflow_status",
     "incidentflow_integrations_status",
 }
 
 # Operational tools whose data schema is intentionally strict (extra="forbid").
 # Adding/removing a tool here is a deliberate contract decision, not an accident.
 EXPECTED_STRICT_TOOLS = {
-    "k8s_agent_status",
-    "k8s_rbac_check",
     "knowledge_upsert",
-    "incident_thread_summary",
     "grafana_connection_health",
     "integration_guide",
-    "guide_me",
     "investigation_list",
     "investigation_get",
     "investigation_continue",

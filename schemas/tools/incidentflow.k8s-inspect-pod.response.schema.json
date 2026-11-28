@@ -1,5 +1,5 @@
 {
-  "$id": "https://incidentflow.io/schemas/tools/incidentflow.k8s-show-unhealthy-pods.response.schema.json",
+  "$id": "https://incidentflow.io/schemas/tools/incidentflow.k8s-inspect-pod.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -178,7 +178,7 @@
       "type": "string"
     },
     "schema_id": {
-      "const": "incidentflow.k8s-show-unhealthy-pods.response",
+      "const": "incidentflow.k8s-inspect-pod.response",
       "type": "string"
     },
     "schema_version": {

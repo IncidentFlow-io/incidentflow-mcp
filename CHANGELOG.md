@@ -18,6 +18,29 @@ and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Read-only MCP tools remain available when a workspace has diagnostic read
   access but write actions are restricted.
+- **Breaking:** merged overlapping tools; the tool list drops from 57 to 41.
+  The removed names are no longer registered.
+  - `k8s_get_pod`, `k8s_describe_pod`, `k8s_debug_pod` → `k8s_inspect_pod`
+    (`detail=status|describe|debug`).
+  - `k8s_cluster_overview`, `k8s_namespace_overview` → `k8s_overview`
+    (optional `namespace`).
+  - `k8s_get_rollout_status`, `k8s_analyze_workload` → `k8s_workload`
+    (`detail=rollout|analyze`).
+  - `k8s_show_unhealthy_pods` → `k8s_list_pods only_unhealthy=true`.
+  - `k8s_agent_status`, `k8s_rbac_check` → `k8s_connection_health`
+    (`include_agent_status`, `include_rbac`).
+  - `grafana_metrics_query_range` → `grafana_metrics_query` with `start`,
+    `end`, `step`.
+  - `grafana_extract_panel_queries` → `grafana_get_dashboard include_queries=true`.
+  - `argocd_get_sync_history`, `argocd_get_last_operation` →
+    `argocd_get_application include=[sync_history, last_operation]`.
+  - `slack_alert_thread_get`, `incident_thread_summary` → `slack_alert_thread`
+    (`mode=summary|raw`, `thread_ts`).
+  - `guide_me` → `integration_guide question=...`.
+  - `logs_get_context` → `logs_query around=...`; `logs_connection_health` →
+    `logs_list_sources include_health=true`.
+  - `mcp_version`, `incidentflow_auth_status` → `incidentflow_status`
+    (`server` and `auth`).
 
 ### Fixed
 

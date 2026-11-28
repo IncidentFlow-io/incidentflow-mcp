@@ -5,12 +5,15 @@ integration metrics added across `incidentflow-mcp` and `platform-api`.
 
 ## IncidentFlow Tool Review - Auth Status Contract Improvements
 
-Use `incidentflow_auth_status` as the canonical quick check for the active MCP
+Use `incidentflow_status` as the canonical quick check for the active MCP
 principal and workspace scope. The response contract should stay intentionally
 small, safe to paste into support threads, and aligned with the runtime tool
 registry.
 
-Contract expectations:
+The session block is returned under `auth`; the server build (version, tag,
+commit, image, tool counts) is returned next to it under `server`.
+
+Contract expectations for `auth`:
 
 - Always include `authenticated`, `authMethod`, `client`, `user`, `workspace`,
   `permissions`, `connectedIntegrations`, `availableToolGroups`, and
@@ -32,9 +35,10 @@ tools are currently exposed.
 
 ## MCP Tools
 
-### `incidentflow_auth_status`
+### `incidentflow_status`
 
-Shows the authenticated IncidentFlow principal used by the current MCP request.
+Shows the authenticated IncidentFlow principal used by the current MCP request
+(`auth`) and the MCP server build that served it (`server`).
 
 Use it in Codex/ChatGPT with natural language:
 
@@ -56,7 +60,7 @@ curl -sS "$MCP_URL" \
     "id": 1,
     "method": "tools/call",
     "params": {
-      "name": "incidentflow_auth_status",
+      "name": "incidentflow_status",
       "arguments": {}
     }
   }' | jq .
@@ -73,13 +77,13 @@ curl -sS "$MCP_URL" \
     "id": 1,
     "method": "tools/call",
     "params": {
-      "name": "incidentflow_auth_status",
+      "name": "incidentflow_status",
       "arguments": {}
     }
   }' | jq -r '.result.content[0].text' | jq .
 ```
 
-Expected shape:
+Expected shape of `auth`:
 
 ```json
 {

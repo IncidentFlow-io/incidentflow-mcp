@@ -16,8 +16,13 @@ async def test_entitlement_client_caps_cache_ttl_at_sixty_seconds() -> None:
     response = MagicMock()
     response.raise_for_status.return_value = None
     response.json.return_value = {
-        "workspace_id": "workspace-1", "access_state": "team", "limits": {},
-        "readable": True, "writable": True, "features": {}, "usage": {},
+        "workspace_id": "workspace-1",
+        "access_state": "team",
+        "limits": {},
+        "readable": True,
+        "writable": True,
+        "features": {},
+        "usage": {},
         "upgrade_url": "https://app.test/settings?section=billing",
         "ttl_seconds": 999,
     }

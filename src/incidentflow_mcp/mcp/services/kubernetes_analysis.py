@@ -635,10 +635,10 @@ def _pod_next_actions(
     source_tool: str,
 ) -> list[dict[str, Any]]:
     if healthy and total_restarts > 0:
-        action = "k8s_describe_pod" if source_tool != "k8s_describe_pod" else "k8s_get_pod_logs"
+        action = "k8s_inspect_pod" if source_tool != "k8s_describe_pod" else "k8s_get_pod_logs"
         reason = (
             "Determine the historical restart cause"
-            if action == "k8s_describe_pod"
+            if action == "k8s_inspect_pod"
             else "Inspect recent logs only if the restart was recent or recurring"
         )
         next_action: dict[str, Any] = {
@@ -652,6 +652,8 @@ def _pod_next_actions(
         }
         if action == "k8s_get_pod_logs":
             next_action["tool_arguments"]["tail_lines"] = 100
+        else:
+            next_action["tool_arguments"]["detail"] = "describe"
         return [next_action]
     return []
 
@@ -1013,7 +1015,7 @@ def _build_describe_response(
     *,
     include_details: bool = False,
 ) -> dict[str, Any]:
-    """Build the MCP k8s_describe_pod response from a k8s.describe_pod agent payload."""
+    """Build the k8s_inspect_pod describe response from a k8s.describe_pod agent payload."""
     meta = desc.get("metadata") or {}
     status = desc.get("status") or {}
     containers = [c for c in (desc.get("containers") or []) if isinstance(c, dict)]
@@ -1158,12 +1160,12 @@ def _unhealthy_pod_entry(pod: dict[str, Any]) -> dict[str, Any]:
         reason = "Pending"
         likely_cause = "Pod is waiting to be scheduled or pulling an image"
         recommendation = (
-            "Run k8s_describe_pod then check events for FailedScheduling or ImagePullBackOff"
+            "Run k8s_inspect_pod then check events for FailedScheduling or ImagePullBackOff"
         )
     elif phase.lower() == "failed":
         reason = "Failed"
         likely_cause = "Container exited with a non-zero exit code"
-        recommendation = "Run k8s_debug_pod to find the crash reason in logs"
+        recommendation = "Run k8s_inspect_pod with detail=debug to find the crash reason in logs"
     elif phase.lower() == "unknown":
         reason = "Unknown"
         likely_cause = "Node is unreachable or the agent cannot contact the Kubernetes API"
@@ -1171,12 +1173,12 @@ def _unhealthy_pod_entry(pod: dict[str, Any]) -> dict[str, Any]:
     elif total_restarts > 5:
         reason = f"CrashLoopBackOff (restarts: {total_restarts})"
         likely_cause = "Container is crashing repeatedly"
-        recommendation = "Run k8s_debug_pod to investigate logs and crash cause"
+        recommendation = "Run k8s_inspect_pod with detail=debug to investigate logs and crash cause"
     elif not_ready:
         not_ready_names = [str(c.get("name") or "") for c in not_ready]
         reason = f"Containers not ready: {', '.join(not_ready_names)}"
         likely_cause = "Readiness probe is failing or application is still starting up"
-        recommendation = "Run k8s_describe_pod to see events and k8s_get_pod_logs for errors"
+        recommendation = "Run k8s_inspect_pod to see events and k8s_get_pod_logs for errors"
     else:
         reason = f"Phase: {phase}"
         likely_cause = "Unexpected pod state"
@@ -1215,7 +1217,7 @@ def _cluster_health_assessment(overview: dict[str, Any]) -> dict[str, Any]:
         for pod in (overview.get("unhealthy_pods") or [])[:3]:
             findings.append(f"  - {pod.get('pod')}: {pod.get('phase')}")
         recommendations.append(
-            f"Investigate {unhealthy_count} unhealthy pod(s) with k8s_show_unhealthy_pods"
+            f"Investigate {unhealthy_count} unhealthy pod(s) with k8s_list_pods only_unhealthy=true"
         )
 
     if active_warnings == 0:
@@ -1230,7 +1232,7 @@ def _cluster_health_assessment(overview: dict[str, Any]) -> dict[str, Any]:
     if high_restart:
         for p in high_restart[:3]:
             findings.append(f"⚠ {p.get('pod')} has {p.get('restarts')} restarts")
-        recommendations.append("Investigate high-restart pods with k8s_debug_pod")
+        recommendations.append("Investigate high-restart pods with k8s_inspect_pod detail=debug")
     elif not high_restart and unhealthy_count == 0:
         findings.append("✓ No high-restart pods")
 

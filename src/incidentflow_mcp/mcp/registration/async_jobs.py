@@ -96,9 +96,7 @@ def register_async_tools(
         if settings.platform_api_base_url and bearer_token:
             client = PlatformIncidentsClient(settings, bearer_token=bearer_token)
             incident = await client.get(incident_id)
-            timeline = (
-                await client.get_timeline(incident_id) if include_timeline else None
-            )
+            timeline = await client.get_timeline(incident_id) if include_timeline else None
             result = incident_summary_from_platform(input_data, incident, timeline)
             data = result.model_dump(mode="json")
             memory_payload = await memory.consult_memory(

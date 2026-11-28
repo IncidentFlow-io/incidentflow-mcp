@@ -241,51 +241,39 @@ def record_entitlement_snapshot(*, source: str, result: str) -> None:
 def record_entitlement_guard(*, operation: str, result: str, reason: str) -> None:
     mcp_entitlement_guard_total.labels(operation=operation, result=result, reason=reason).inc()
 
+
 _TOOL_CATEGORY_BY_NAME = {
     # Meta
     "incidentflow_capabilities": "meta",
-    "mcp_version": "meta",
-    "incidentflow_auth_status": "meta",
+    "incidentflow_status": "meta",
     "incidentflow_integrations_status": "meta",
     # Kubernetes
-    "k8s_agent_status": "kubernetes",
     "k8s_connection_health": "kubernetes",
-    "k8s_cluster_overview": "kubernetes",
-    "k8s_namespace_overview": "kubernetes",
+    "k8s_overview": "kubernetes",
     "k8s_list_namespaces": "kubernetes",
     "k8s_list_pods": "kubernetes",
-    "k8s_show_unhealthy_pods": "kubernetes",
-    "k8s_get_pod": "kubernetes",
-    "k8s_describe_pod": "kubernetes",
-    "k8s_debug_pod": "kubernetes",
+    "k8s_inspect_pod": "kubernetes",
     "k8s_get_pod_logs": "kubernetes",
     "k8s_list_events": "kubernetes",
     "k8s_list_deployments": "kubernetes",
-    "k8s_get_rollout_status": "kubernetes",
-    "k8s_analyze_workload": "kubernetes",
+    "k8s_workload": "kubernetes",
     "k8s_list_services": "kubernetes",
-    "k8s_rbac_check": "kubernetes",
     # Argo CD
     "argocd_connection_health": "argocd",
     "argocd_list_applications": "argocd",
     "argocd_get_application": "argocd",
     "argocd_get_application_resources": "argocd",
-    "argocd_get_sync_history": "argocd",
-    "argocd_get_last_operation": "argocd",
     "argocd_find_recent_deployments": "argocd",
     "argocd_analyze_application": "argocd",
     # Grafana / Prometheus
     "grafana_list_dashboards": "grafana_prometheus",
     "grafana_get_dashboard": "grafana_prometheus",
-    "grafana_extract_panel_queries": "grafana_prometheus",
     "grafana_metrics_query": "grafana_prometheus",
-    "grafana_metrics_query_range": "grafana_prometheus",
     "analyze_dashboard_health": "grafana_prometheus",
     "grafana_get_panel_view": "grafana_prometheus",
     # Slack / Incidents
     "slack_alerts_list": "slack_incidents",
-    "slack_alert_thread_get": "slack_incidents",
-    "incident_thread_summary": "slack_incidents",
+    "slack_alert_thread": "slack_incidents",
     "incident_summary": "slack_incidents",
     "correlate_alerts": "slack_incidents",
     "external_status_check": "slack_incidents",

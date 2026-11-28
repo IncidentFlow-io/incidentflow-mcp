@@ -940,7 +940,7 @@ async def test_k8s_namespace_overview_returns_namespace_error_before_empty_overv
     _set_k8s_tool_context()
     try:
         result = await create_mcp_server()._tool_manager.call_tool(
-            "k8s_namespace_overview",
+            "k8s_overview",
             {"namespace": "does-not-exist"},
         )
     finally:
@@ -1024,7 +1024,7 @@ async def test_k8s_analyze_workload_missing_workload_is_not_healthy(
     _set_k8s_tool_context()
     try:
         result = await create_mcp_server()._tool_manager.call_tool(
-            "k8s_analyze_workload",
+            "k8s_workload",
             {"namespace": "incidentflow-dev", "workload": "does-not-exist"},
         )
     finally:
@@ -1218,12 +1218,13 @@ def test_describe_pod_structured_reports_historical_restart_as_observation() -> 
     ]
     assert response["next_actions"] == [
         {
-            "action": "k8s_describe_pod",
+            "action": "k8s_inspect_pod",
             "priority": "low",
             "reason": "Determine the historical restart cause",
             "tool_arguments": {
                 "namespace": "incidentflow-dev",
                 "pod": "api-123",
+                "detail": "describe",
             },
         }
     ]
@@ -1461,7 +1462,7 @@ async def test_fastmcp_unknown_tool_arguments_return_structured_validation_error
 
     mcp = create_mcp_server()
     result = await mcp._tool_manager.call_tool(
-        "k8s_get_pod",
+        "k8s_inspect_pod",
         {"namespace": "default", "pod": "api-123", "tail_lines_typo": 10},
     )
 

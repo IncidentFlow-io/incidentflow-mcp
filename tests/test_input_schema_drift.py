@@ -38,8 +38,6 @@ KNOWN_DRIFT = {
     ("slack_alerts_list", "thread_mode", "enum"),
     ("slack_alerts_list", "max_thread_replies", "minimum"),
     ("slack_alerts_list", "max_thread_replies", "maximum"),
-    ("slack_alert_thread_get", "max_replies", "minimum"),
-    ("slack_alert_thread_get", "max_replies", "maximum"),
     ("k8s_get_pod_logs", "level", "enum"),
     ("k8s_get_pod_logs", "since_minutes", "minimum"),
     ("grafana_get_panel_view", "panel_id", "minimum"),
@@ -99,4 +97,4 @@ async def test_kubernetes_timeout_is_bounded_in_published_schema() -> None:
         if "timeout_seconds" in schema.get("properties", {})
         and schema["properties"]["timeout_seconds"].get("maximum") == 60
     ]
-    assert len(bounded) == 17
+    assert len(bounded) == 10

@@ -57,6 +57,18 @@
           "additionalProperties": true,
           "description": "`k8s_connection_health` \u2014 owned wrapper; permissive on the variable\nlatency/permission surface so a live probe never fails validation.",
           "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "agent_id": {
               "anyOf": [
                 {
@@ -226,6 +238,18 @@
                 ]
               },
               "type": "object"
+            },
+            "rbac": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "read_only": {
               "anyOf": [

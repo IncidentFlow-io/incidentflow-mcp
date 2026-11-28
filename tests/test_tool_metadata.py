@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from incidentflow_mcp.auth.context import clear_current_auth_context, set_current_auth_context
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.mcp.registration.meta import _CAPABILITY_CATEGORIES
 from incidentflow_mcp.mcp.server import create_mcp_server
@@ -10,8 +11,11 @@ from incidentflow_mcp.tools.registry import get_tool_specs
 
 EXPECTED_TOOL_NAMES = {
     "incidentflow_capabilities",
-    "mcp_version",
-    "incidentflow_auth_status",
+    "incidentflow_status",
+    "slack_alert_thread",
+    "k8s_overview",
+    "k8s_inspect_pod",
+    "k8s_workload",
     "incidentflow_integrations_status",
     "public_knowledge_search",
     "private_knowledge_search",
@@ -20,52 +24,33 @@ EXPECTED_TOOL_NAMES = {
     "correlate_alerts",
     "external_status_check",
     "slack_alerts_list",
-    "slack_alert_thread_get",
-    "incident_thread_summary",
     "k8s_connection_health",
-    "k8s_cluster_overview",
-    "k8s_namespace_overview",
-    "k8s_rbac_check",
-    "k8s_agent_status",
     "k8s_list_namespaces",
     "k8s_list_pods",
-    "k8s_get_pod",
     "k8s_get_pod_logs",
     "k8s_list_events",
     "k8s_list_deployments",
     "k8s_list_services",
-    "k8s_get_rollout_status",
-    "k8s_show_unhealthy_pods",
-    "k8s_analyze_workload",
-    "k8s_describe_pod",
-    "k8s_debug_pod",
     "grafana_connection_health",
     "grafana_list_dashboards",
     "grafana_get_dashboard",
-    "grafana_extract_panel_queries",
     "grafana_metrics_query",
-    "grafana_metrics_query_range",
     "analyze_dashboard_health",
     "grafana_get_panel_view",
     "argocd_connection_health",
     "argocd_list_applications",
     "argocd_get_application",
     "argocd_get_application_resources",
-    "argocd_get_sync_history",
-    "argocd_get_last_operation",
     "argocd_find_recent_deployments",
     "argocd_analyze_application",
     "knowledge_upsert",
     "integration_guide",
-    "guide_me",
     "investigation_list",
     "investigation_get",
     "investigation_continue",
     "investigation_recheck",
     "logs_list_sources",
-    "logs_connection_health",
     "logs_query",
-    "logs_get_context",
 }
 
 # Write tools legitimately set readOnlyHint=False; everything else must be read-only.
@@ -84,13 +69,13 @@ REQUIRED_SUBMISSION_JUSTIFICATIONS = {
 }
 
 EXPECTED_CAPABILITY_CATEGORY_TOTALS = {
-    "kubernetes": 17,
-    "argocd": 8,
-    "grafana_prometheus": 8,
-    "slack_incidents": 6,
-    "knowledge": 6,
+    "kubernetes": 10,
+    "argocd": 6,
+    "grafana_prometheus": 6,
+    "slack_incidents": 5,
+    "knowledge": 5,
     "investigations": 4,
-    "logs": 4,
+    "logs": 2,
 }
 
 
@@ -98,6 +83,24 @@ def _load_submission_tools() -> dict:
     submission_path = Path(__file__).resolve().parents[1] / "apps/chatgpt/submission.json"
     payload = json.loads(submission_path.read_text())
     return payload["tools"]
+
+
+async def _call_status(tool_manager) -> dict:
+    set_current_auth_context(
+        {
+            "authenticated": True,
+            "auth_method": "oauth",
+            "bearer_token": "token",
+            "client_id": "oauth-client",
+            "workspace_id": "ws_123",
+            "workspace_role": "owner",
+            "user_id": "user_123",
+        }
+    )
+    try:
+        return _payload(await tool_manager.call_tool("incidentflow_status", {}))
+    finally:
+        clear_current_auth_context()
 
 
 def _payload(result: object) -> dict:
@@ -195,13 +198,12 @@ async def test_incidentflow_capabilities_returns_canonical_inventory() -> None:
 
     operational_names = EXPECTED_TOOL_NAMES - {
         "incidentflow_capabilities",
-        "mcp_version",
-        "incidentflow_auth_status",
+        "incidentflow_status",
         "incidentflow_integrations_status",
     }
-    assert payload["total"] == 53
+    assert payload["total"] == 38
     assert payload["total"] == len(operational_names)
-    assert payload["read_only"] == 52
+    assert payload["read_only"] == 37
     assert payload["write_memory_only"] == 1
     assert "canonical" in payload["summary"]
     assert "authoritative runtime tool list" in payload["summary"]
@@ -217,8 +219,7 @@ async def test_incidentflow_capabilities_returns_canonical_inventory() -> None:
     }
     assert returned_names == operational_names
     assert "incidentflow_capabilities" not in returned_names
-    assert "mcp_version" not in returned_names
-    assert "incidentflow_auth_status" not in returned_names
+    assert "incidentflow_status" not in returned_names
     assert "incidentflow_integrations_status" not in returned_names
 
     knowledge_tools = categories["knowledge"]["tools"]
@@ -229,9 +230,7 @@ async def test_incidentflow_capabilities_returns_canonical_inventory() -> None:
 
     assert [tool["canonical_name"] for tool in categories["logs"]["tools"]] == [
         "logs_list_sources",
-        "logs_connection_health",
         "logs_query",
-        "logs_get_context",
     ]
 
     full_result = await tool_manager.call_tool(
@@ -271,7 +270,7 @@ def test_knowledge_tools_are_the_unified_contract() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_version_returns_build_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_incidentflow_status_returns_build_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "incidentflow_mcp.config._settings",
         Settings(
@@ -298,8 +297,7 @@ async def test_mcp_version_returns_build_metadata(monkeypatch: pytest.MonkeyPatc
     )
     mcp = create_mcp_server()
     tool_manager = mcp._tool_manager
-    result = await tool_manager.call_tool("mcp_version", {})
-    payload = _payload(result)
+    payload = (await _call_status(tool_manager))["server"]
 
     assert payload["service"] == "incidentflow-mcp"
     assert payload["service_version"] == "1.0.0"
@@ -314,8 +312,8 @@ async def test_mcp_version_returns_build_metadata(monkeypatch: pytest.MonkeyPatc
     assert payload["environment"] == "dev"
     assert payload["tools"] == {
         "registered": len(EXPECTED_TOOL_NAMES),
-        "operational": 53,
-        "meta": 4,
+        "operational": 38,
+        "meta": 3,
     }
     assert payload["image"] == {
         "ref": "ghcr.io/incidentflow-io/incidentflow-mcp:dev-v1.0.0",
@@ -331,7 +329,7 @@ async def test_mcp_version_returns_build_metadata(monkeypatch: pytest.MonkeyPatc
 
 
 @pytest.mark.asyncio
-async def test_mcp_version_normalizes_prod_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_incidentflow_status_normalizes_prod_tag(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "incidentflow_mcp.config._settings",
         Settings(
@@ -345,8 +343,7 @@ async def test_mcp_version_normalizes_prod_tag(monkeypatch: pytest.MonkeyPatch) 
     )
     mcp = create_mcp_server()
     tool_manager = mcp._tool_manager
-    result = await tool_manager.call_tool("mcp_version", {})
-    payload = _payload(result)
+    payload = (await _call_status(tool_manager))["server"]
 
     assert payload["service_version"] == "1.0.0"
     # Canonical lane is production (not the old "prod"), matching GET /version.
@@ -365,7 +362,7 @@ async def test_submission_risky_tool_inputs_are_structured() -> None:
     assert array_type is not None, "alerts field must have an array type variant"
     assert array_type["items"]["$ref"] == "#/$defs/Alert"
 
-    thread_schema = tools["incident_thread_summary"].inputSchema
+    thread_schema = tools["slack_alert_thread"].inputSchema
     alert_context = thread_schema["properties"]["alert_context"]["anyOf"][0]
     assert alert_context["$ref"] == "#/$defs/IncidentThreadAlertContext"
 
@@ -373,10 +370,14 @@ async def test_submission_risky_tool_inputs_are_structured() -> None:
     assert "namespace" in pods_schema["properties"]
     assert tools["k8s_list_pods"].outputSchema["type"] == "object"
 
-    pod_schema = tools["k8s_get_pod"].inputSchema
-    assert pod_schema["properties"]["detail_level"]["enum"] == ["summary", "standard", "debug"]
+    pod_schema = tools["k8s_inspect_pod"].inputSchema
+    assert pod_schema["properties"]["detail"]["enum"] == ["status", "describe", "debug"]
+    assert pod_schema["properties"]["detail"]["default"] == "describe"
+    assert pod_schema["properties"]["tail_lines"]["maximum"] == 500
+    assert pod_schema["properties"]["include_details"]["default"] is False
+    assert pod_schema["properties"]["include_memory_context"]["default"] is False
     assert pod_schema["additionalProperties"] is False
-    assert tools["k8s_get_pod"].outputSchema["type"] == "object"
+    assert tools["k8s_inspect_pod"].outputSchema["type"] == "object"
 
     deployments_schema = tools["k8s_list_deployments"].inputSchema
     assert deployments_schema["properties"]["limit"]["maximum"] == 200
@@ -393,12 +394,10 @@ async def test_submission_risky_tool_inputs_are_structured() -> None:
     assert logs_schema["additionalProperties"] is False
     assert tools["k8s_get_pod_logs"].outputSchema["type"] == "object"
 
-    unhealthy_schema = tools["k8s_show_unhealthy_pods"].inputSchema
-    assert "namespace" in unhealthy_schema["properties"]
-    assert unhealthy_schema["properties"]["include_memory_context"]["default"] is False
-    assert tools["k8s_show_unhealthy_pods"].outputSchema["type"] == "object"
+    assert pods_schema["properties"]["only_unhealthy"]["default"] is False
 
-    analyze_schema = tools["k8s_analyze_workload"].inputSchema
+    analyze_schema = tools["k8s_workload"].inputSchema
+    assert analyze_schema["properties"]["detail"]["enum"] == ["rollout", "analyze"]
     assert analyze_schema["properties"]["tail_lines"]["maximum"] == 1000
     assert analyze_schema["properties"]["include_memory_context"]["default"] is True
     assert analyze_schema["properties"]["include_raw_logs"]["default"] is False
@@ -408,19 +407,9 @@ async def test_submission_risky_tool_inputs_are_structured() -> None:
         variant for variant in exclude_loggers_variants if variant.get("type") == "array"
     )
     assert exclude_loggers_array["items"]["type"] == "string"
-    assert tools["k8s_analyze_workload"].outputSchema["type"] == "object"
+    assert tools["k8s_workload"].outputSchema["type"] == "object"
 
-    describe_schema = tools["k8s_describe_pod"].inputSchema
-    assert describe_schema["properties"]["include_details"]["default"] is False
-    assert describe_schema["properties"]["include_memory_context"]["default"] is False
-    assert tools["k8s_describe_pod"].outputSchema["type"] == "object"
-
-    debug_schema = tools["k8s_debug_pod"].inputSchema
-    assert debug_schema["properties"]["tail_lines"]["maximum"] == 500
-    assert debug_schema["properties"]["include_memory_context"]["default"] is True
-    assert tools["k8s_debug_pod"].outputSchema["type"] == "object"
-
-    workload_schema = tools["k8s_analyze_workload"].inputSchema
+    workload_schema = tools["k8s_workload"].inputSchema
     assert workload_schema["properties"]["workload"]["type"] == "string"
     assert workload_schema["properties"]["namespace"]["type"] == "string"
     assert workload_schema["required"] == ["workload", "namespace"]
@@ -429,7 +418,7 @@ async def test_submission_risky_tool_inputs_are_structured() -> None:
 def test_registry_k8s_schemas_reject_unknown_arguments() -> None:
     specs = {spec.name: spec for spec in get_tool_specs()}
 
-    assert specs["k8s_get_pod"].input_schema["additionalProperties"] is False
+    assert specs["k8s_inspect_pod"].input_schema["additionalProperties"] is False
     assert specs["k8s_get_pod_logs"].input_schema["additionalProperties"] is False
     assert specs["k8s_get_pod_logs"].input_schema["properties"]["level"]["enum"] == [
         "trace",
@@ -484,18 +473,12 @@ async def test_grafana_panel_view_description_guides_chart_requests() -> None:
 def test_similar_tool_descriptions_point_to_each_other() -> None:
     specs = {spec.name: spec.description for spec in get_tool_specs()}
     pairs = [
-        ("k8s_get_pod", ["k8s_describe_pod", "k8s_debug_pod", "k8s_analyze_workload"]),
-        ("k8s_describe_pod", ["k8s_get_pod", "k8s_debug_pod"]),
-        ("k8s_debug_pod", ["k8s_describe_pod", "k8s_get_pod"]),
-        ("k8s_analyze_workload", ["k8s_describe_pod", "k8s_debug_pod"]),
+        ("k8s_inspect_pod", ["k8s_workload"]),
+        ("k8s_workload", ["k8s_inspect_pod"]),
         ("k8s_get_pod_logs", ["logs_query", "logs_list_sources"]),
         ("logs_query", ["k8s_get_pod_logs", "logs_list_sources"]),
-        ("slack_alert_thread_get", ["incident_thread_summary"]),
-        ("incident_thread_summary", ["slack_alert_thread_get"]),
         ("investigation_continue", ["investigation_recheck"]),
         ("investigation_recheck", ["investigation_continue"]),
-        ("guide_me", ["integration_guide"]),
-        ("integration_guide", ["guide_me"]),
     ]
     for name, references in pairs:
         for reference in references:
