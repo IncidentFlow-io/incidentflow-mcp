@@ -36,7 +36,10 @@ def _set_context() -> None:
 def _payload(result: object) -> dict:
     data = result if isinstance(result, dict) else json.loads(result)
     if isinstance(data, dict) and "schema_id" in data and "data" in data:
-        return data["data"]
+        data = data["data"]
+    # incidentflow_status nests the session under "auth".
+    if isinstance(data, dict) and set(data) == {"server", "auth"}:
+        return data["auth"]
     return data
 
 
@@ -82,11 +85,11 @@ async def test_incidentflow_auth_status_returns_safe_principal(
     )
     _set_context()
 
-    result = await create_mcp_server()._tool_manager.call_tool("incidentflow_auth_status", {})
+    result = await create_mcp_server()._tool_manager.call_tool("incidentflow_status", {})
 
     assert result["api_version"] == "v1"
     assert result["schema_version"] == "1.0"
-    assert result["schema_id"] == "incidentflow.incidentflow-auth-status.response"
+    assert result["schema_id"] == "incidentflow.incidentflow-status.response"
     assert result["status"] == "success"
     assert result["meta"]["warnings"] == []
     payload = _payload(result)
@@ -150,7 +153,7 @@ async def test_incidentflow_auth_status_redacts_token_like_client_id(
     }
     set_current_auth_context(context)
 
-    result = await create_mcp_server()._tool_manager.call_tool("incidentflow_auth_status", {})
+    result = await create_mcp_server()._tool_manager.call_tool("incidentflow_status", {})
     payload = _payload(result)
 
     assert payload["client"] == {"name": "OAuth MCP client", "type": "mcp"}
@@ -189,7 +192,7 @@ async def test_incidentflow_auth_status_includes_connected_integrations(
         new=AsyncMock(return_value=workspace_status),
     ):
         result = await create_mcp_server()._tool_manager.call_tool(
-            "incidentflow_auth_status",
+            "incidentflow_status",
             {},
         )
 

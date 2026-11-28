@@ -29,6 +29,7 @@ class EntitlementSnapshot:
     upgrade_url: str
     ttl_seconds: int
 
+
 class PlatformEntitlementsClient:
     """Caches only successful snapshots; failures never extend cached writes."""
 
@@ -38,9 +39,7 @@ class PlatformEntitlementsClient:
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
 
-    async def get(
-        self, workspace_id: str, *, allow_cached: bool = False
-    ) -> EntitlementSnapshot:
+    async def get(self, workspace_id: str, *, allow_cached: bool = False) -> EntitlementSnapshot:
         now = time.monotonic()
         cached = self._cache.get(workspace_id)
         if allow_cached and cached is not None and cached[0] > now:

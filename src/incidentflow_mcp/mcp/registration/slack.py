@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -120,7 +120,6 @@ def register_slack_tools(
             return structured_guard_error(platform_slack_error_json(exc))
         return result.model_dump(mode="json")
 
-    @ctx.mcp.tool(**ctx.metadata("slack_alert_thread_get"))
     async def slack_alert_thread_get(
         channel_id: str,
         message_ts: str,
@@ -129,7 +128,7 @@ def register_slack_tools(
         max_replies: int = 50,
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("slack_alert_thread_get")
+        guard = await resolve_tool_guard("slack_alert_thread")
         if isinstance(guard, str):
             return structured_guard_error(guard)
         token_workspace_id = current_token_workspace_id()
@@ -154,14 +153,13 @@ def register_slack_tools(
             return structured_guard_error(platform_slack_error_json(exc))
         return result.model_dump(mode="json")
 
-    @ctx.mcp.tool(**ctx.metadata("incident_thread_summary"))
     async def incident_thread_summary(
         channel_id: str,
         thread_ts: str,
         alert_context: IncidentThreadAlertContext | None = None,
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("incident_thread_summary")
+        guard = await resolve_tool_guard("slack_alert_thread")
         if isinstance(guard, str):
             return structured_guard_error(guard)
         token_workspace_id = current_token_workspace_id()
@@ -194,3 +192,30 @@ def register_slack_tools(
         )
 
         return result
+
+    @ctx.mcp.tool(**ctx.metadata("slack_alert_thread"))
+    async def slack_alert_thread(
+        channel_id: str,
+        thread_ts: str,
+        mode: Literal["summary", "raw"] = "summary",
+        alert_context: IncidentThreadAlertContext | None = None,
+        include_root: bool = True,
+        include_raw: bool = False,
+        max_replies: Annotated[int, Field(ge=0, le=200)] = 50,
+        workspace_id: str | None = None,
+    ) -> dict[str, Any]:
+        if mode == "raw":
+            return await slack_alert_thread_get(
+                channel_id=channel_id,
+                message_ts=thread_ts,
+                include_root=include_root,
+                include_raw=include_raw,
+                max_replies=max_replies,
+                workspace_id=workspace_id,
+            )
+        return await incident_thread_summary(
+            channel_id=channel_id,
+            thread_ts=thread_ts,
+            alert_context=alert_context,
+            workspace_id=workspace_id,
+        )

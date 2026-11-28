@@ -119,6 +119,7 @@ class VerificationCheck(BaseModel):
     description: str
     command: str | None = None
     tool_name: str | None = None
+    arguments: dict[str, Any] | None = None
     expected: dict[str, Any] | None = None
 
 
@@ -141,7 +142,7 @@ class IntegrationGuideOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: GuideStatus = "success"
-    # A guide is not an observation. Only a k8s_agent_status tool result in
+    # A guide is not an observation. Only a k8s_connection_health tool result in
     # the current trace may establish that the cluster is healthy.
     connection_status: Literal["not_checked"] = "not_checked"
     integration: str
@@ -269,7 +270,9 @@ def _shell(executable: str, args: list[str]) -> str:
     return " ".join([executable, *args])
 
 
-def _command(executable: str, args: list[str], *, rendered_shell: str | None = None) -> GuideCommand:
+def _command(
+    executable: str, args: list[str], *, rendered_shell: str | None = None
+) -> GuideCommand:
     return GuideCommand(
         executable=executable,
         args=args,
@@ -281,7 +284,7 @@ class KubernetesGuideProvider(GuideProvider):
     integration = "kubernetes"
     allowed_methods = ("helm",)
     default_method = "helm"
-    verification_tool = "k8s_agent_status"
+    verification_tool = "k8s_connection_health"
     display_name = "Kubernetes"
 
     def requirements(self, goal: str, ctx: Mapping[str, Any]) -> list[Requirement]:
@@ -370,12 +373,19 @@ class KubernetesGuideProvider(GuideProvider):
             install_command = None
             if cluster:
                 install_args = [
-                    "upgrade", "--install", "incidentflow-k8s-agent",
+                    "upgrade",
+                    "--install",
+                    "incidentflow-k8s-agent",
                     "oci://ghcr.io/incidentflow-io/charts/incidentflow-k8s-agent",
-                    "--version", _HOSTED_K8S_CHART_VERSION,
-                    "--namespace", ns, "--create-namespace",
-                    "--set-string", f"clusterName={cluster}",
-                    "--set", "registrationTokenSecretName=incidentflow-k8s-agent-bootstrap",
+                    "--version",
+                    _HOSTED_K8S_CHART_VERSION,
+                    "--namespace",
+                    ns,
+                    "--create-namespace",
+                    "--set-string",
+                    f"clusterName={cluster}",
+                    "--set",
+                    "registrationTokenSecretName=incidentflow-k8s-agent-bootstrap",
                 ]
                 install_command = _command(
                     "helm",
@@ -437,7 +447,7 @@ class KubernetesGuideProvider(GuideProvider):
                     instruction=(
                         "After Helm reports a successful rollout, select Verify or tell the "
                         "assistant that installation is complete. Only then may it run "
-                        "k8s_agent_status for this exact cluster identifier."
+                        "k8s_connection_health for this exact cluster identifier."
                     ),
                     state="blocked" if not cluster else "pending",
                     user_action_required=False,
@@ -531,7 +541,7 @@ class KubernetesGuideProvider(GuideProvider):
                 number=2,
                 title="Check connection from MCP",
                 instruction=(
-                    f"Use k8s_agent_status for cluster '{cluster or '<cluster-id>'}' "
+                    f"Use k8s_connection_health for cluster '{cluster or '<cluster-id>'}' "
                     "and expect healthy=true. "
                     "IncidentFlow then confirms "
                     "token acceptance, credentials, gateway connection, heartbeat, and "
@@ -566,7 +576,8 @@ class KubernetesGuideProvider(GuideProvider):
                     "The Agent is connected and has a recent heartbeat. If it is unhealthy, "
                     "check outbound HTTPS/WSS connectivity and the IncidentFlow registration state."
                 ),
-                tool_name="k8s_agent_status",
+                tool_name="k8s_connection_health",
+                arguments={"include_agent_status": True},
                 expected={"healthy": True},
             ),
             VerificationCheck(
@@ -576,7 +587,8 @@ class KubernetesGuideProvider(GuideProvider):
                     "missing or write access is reported, correct the chart-managed RBAC to the "
                     "minimum read-only scope and rerun this check."
                 ),
-                tool_name="k8s_rbac_check",
+                tool_name="k8s_connection_health",
+                arguments={"include_rbac": True},
                 expected={"read_only": True},
             ),
         ]
@@ -789,7 +801,9 @@ async def integration_guide(
         sources = [
             GuideSource(
                 document_id=(
-                    "k8s-agent-installation" if integration == "kubernetes" and goal == "install" else "integration-guide"
+                    "k8s-agent-installation"
+                    if integration == "kubernetes" and goal == "install"
+                    else "integration-guide"
                 ),
                 title=(
                     "Install Kubernetes Agent with Helm"
@@ -801,7 +815,9 @@ async def integration_guide(
                     if integration == "kubernetes"
                     else "https://docs.incidentflow.io/docs/integrations"
                 ),
-                section="Install with Helm" if integration == "kubernetes" and goal == "install" else "Integration guide",
+                section="Install with Helm"
+                if integration == "kubernetes" and goal == "install"
+                else "Integration guide",
                 docs_version="v1",
                 updated_at="2026-10-27",
             )
@@ -814,8 +830,7 @@ async def integration_guide(
     if missing_inputs:
         field = missing_inputs[0]
         prompt = (
-            "What cluster identifier should appear in IncidentFlow?\n"
-            "Example: production-eu1"
+            "What cluster identifier should appear in IncidentFlow?\nExample: production-eu1"
             if field == "cluster_identifier"
             else f"Provide the required value for {field}."
         )
@@ -845,7 +860,7 @@ async def integration_guide(
                 f"2. Создай Agent с identifier `{cluster}`.\n"
                 "3. Создай одноразовый token и выполни защищённый `Run first` из UI.\n"
                 "4. Выполни Helm command.\n"
-                f"5. Напиши «готово», и я проверю именно `{cluster}` через `k8s_agent_status`."
+                f"5. Напиши «готово», и я проверю именно `{cluster}` через `k8s_connection_health`."
             )
         )
     else:
@@ -879,7 +894,9 @@ def _reject_unsafe_guide(output: IntegrationGuideOutput) -> None:
     for step in output.steps:
         command_text = step.command_template or ""
         if step.command is not None:
-            command_text = f"{command_text}\n{step.command.rendered_shell}\n{' '.join(step.command.args)}"
+            command_text = (
+                f"{command_text}\n{step.command.rendered_shell}\n{' '.join(step.command.args)}"
+            )
         if any(re.search(pattern, command_text) for pattern in raw_token_patterns):
             integration_guide_unsafe_template_total.inc()
             raise UnsafeIntegrationGuideTemplateError(
@@ -902,7 +919,10 @@ def route_integration_question(question: str) -> tuple[Integration, Goal]:
     else:
         raise ValueError("Specify an integration: kubernetes, slack, grafana, or argocd.")
 
-    if any(term in normalized for term in ("install", "connect", "setup", "set up", "подключ", "установ")):
+    if any(
+        term in normalized
+        for term in ("install", "connect", "setup", "set up", "подключ", "установ")
+    ):
         return integration, "install"
     if any(term in normalized for term in ("verify", "check", "проверк")):
         return integration, "verify"

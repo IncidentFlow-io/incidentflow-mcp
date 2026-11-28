@@ -23,14 +23,13 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 # Reused existing output models.
 from incidentflow_mcp.tools.argocd import ArgoCDOutput
 from incidentflow_mcp.tools.grafana import (
     AnalyzeOutput,
     DashboardDetailOutput,
-    ExtractQueriesOutput,
     GrafanaConnectionHealthOutput,
     ListDashboardsOutput,
     PanelViewOutput,
@@ -196,6 +195,9 @@ class K8sConnectionHealthData(BaseModel):
     last_heartbeat_at: str | None = None
     connection: ClusterConnection | None = None
     warnings: list[str] = Field(default_factory=list)
+    # Present when requested with include_agent_status / include_rbac.
+    agent: dict[str, Any] | None = None
+    rbac: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -490,55 +492,54 @@ INCIDENT_SUMMARY_SCHEMA: dict[str, Any] = {
 }
 
 
+class IncidentFlowStatusData(BaseModel):
+    """`incidentflow_status` — server build plus authenticated session."""
+
+    model_config = _STRICT
+    server: MCPVersionData
+    auth: AuthStatusData
+
+
+class SlackAlertThreadData(RootModel[IncidentThreadSummaryData | SlackAlertThreadOutput]):
+    """`slack_alert_thread` — summary (default) or raw parsed messages, by ``mode``."""
+
+
 # ---------------------------------------------------------------------------
 # Registry: tool name -> Pydantic model OR raw schema dict
 # ---------------------------------------------------------------------------
 TOOL_OUTPUT_MODELS: dict[str, type[BaseModel] | dict[str, Any]] = {
     # meta
-    "mcp_version": MCPVersionData,
+    "incidentflow_status": IncidentFlowStatusData,
     "incidentflow_capabilities": CapabilitiesData,
-    "incidentflow_auth_status": AuthStatusData,
     "incidentflow_integrations_status": IntegrationsStatusData,
     # kubernetes
-    "k8s_agent_status": K8sAgentStatusData,
     "k8s_connection_health": K8sConnectionHealthData,
-    "k8s_rbac_check": K8sRbacCheckData,
-    "k8s_cluster_overview": K8sOverviewData,
-    "k8s_namespace_overview": K8sOverviewData,
-    "k8s_show_unhealthy_pods": K8sAnalysisData,
-    "k8s_analyze_workload": K8sAnalysisData,
-    "k8s_describe_pod": K8sAnalysisData,
-    "k8s_debug_pod": K8sAnalysisData,
-    "k8s_get_pod": K8sAnalysisData,
+    "k8s_overview": K8sOverviewData,
+    "k8s_workload": K8sAnalysisData,
+    "k8s_inspect_pod": K8sAnalysisData,
     "k8s_list_pods": K8sListData,
     "k8s_list_deployments": K8sListData,
     "k8s_list_services": K8sListData,
     "k8s_list_events": K8sListData,
     "k8s_get_pod_logs": K8sListData,
     "k8s_list_namespaces": K8sPassthroughData,
-    "k8s_get_rollout_status": K8sPassthroughData,
     # argocd
     "argocd_connection_health": ArgoCDConnectionHealthData,
     "argocd_list_applications": ArgoCDOutput,
     "argocd_get_application": ArgoCDOutput,
     "argocd_get_application_resources": ArgoCDOutput,
-    "argocd_get_sync_history": ArgoCDOutput,
-    "argocd_get_last_operation": ArgoCDOutput,
     "argocd_find_recent_deployments": ArgoCDOutput,
     "argocd_analyze_application": ArgoCDOutput,
     # grafana
     "grafana_connection_health": GrafanaConnectionHealthOutput,
     "grafana_list_dashboards": ListDashboardsOutput,
     "grafana_get_dashboard": DashboardDetailOutput,
-    "grafana_extract_panel_queries": ExtractQueriesOutput,
     "grafana_metrics_query": QueryOutput,
-    "grafana_metrics_query_range": QueryOutput,
     "analyze_dashboard_health": AnalyzeOutput,
     "grafana_get_panel_view": PanelViewOutput,
     # slack / incident
     "slack_alerts_list": SlackAlertsOutput,
-    "slack_alert_thread_get": SlackAlertThreadOutput,
-    "incident_thread_summary": IncidentThreadSummaryData,
+    "slack_alert_thread": SlackAlertThreadData,
     "incident_summary": INCIDENT_SUMMARY_SCHEMA,
     "correlate_alerts": CorrelateAlertsData,
     "external_status_check": EXTERNAL_STATUS_CHECK_SCHEMA,
@@ -548,7 +549,6 @@ TOOL_OUTPUT_MODELS: dict[str, type[BaseModel] | dict[str, Any]] = {
     "knowledge_get": KnowledgeGetData,
     "knowledge_upsert": KnowledgeUpsertData,
     "integration_guide": IntegrationGuideOutput,
-    "guide_me": IntegrationGuideOutput,
     # investigation lifecycle control surface
     "investigation_list": InvestigationListOutput,
     "investigation_get": InvestigationGetOutput,
@@ -604,8 +604,6 @@ class LogsQueryOutput(BaseModel):
 TOOL_OUTPUT_MODELS.update(
     {
         "logs_list_sources": LogsSourcesOutput,
-        "logs_connection_health": LogsHealthOutput,
         "logs_query": LogsQueryOutput,
-        "logs_get_context": LogsQueryOutput,
     }
 )

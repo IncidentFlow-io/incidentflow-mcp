@@ -53,7 +53,7 @@ A credential that is valid but lacks the permission gets **HTTP 403**:
 
 ```
 WWW-Authenticate: Bearer error="insufficient_scope", resource_metadata="…", scope="mcp:read mcp:tools:run"
-{"detail": "Insufficient token scope: mcp:tools:run is required for tools/call:mcp_version", "error": "insufficient_scope", "required_scope": "mcp:read mcp:tools:run"}
+{"detail": "Insufficient token scope: mcp:tools:run is required for tools/call:incidentflow_status", "error": "insufficient_scope", "required_scope": "mcp:read mcp:tools:run"}
 ```
 
 A missing or invalid credential gets **HTTP 401**. Its challenge asks for
@@ -119,13 +119,13 @@ curl -s -o /dev/null -w '%{http_code}\n' "$MCP" -H "Authorization: Bearer $KEY_R
 ```
 Expect `403` and `error="insufficient_scope"` in the headers:
 ```bash
-curl -si "$MCP" -H "Authorization: Bearer $KEY_READ" -H "$H_ACCEPT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp_version","arguments":{}}}' | grep -iE '^HTTP|www-authenticate'
+curl -si "$MCP" -H "Authorization: Bearer $KEY_READ" -H "$H_ACCEPT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"incidentflow_status","arguments":{}}}' | grep -iE '^HTTP|www-authenticate'
 ```
 
 **`mcp:tools:run`: read-only tools work, write tools do not.**
 Expect `200` with a `KEY_RUN` key:
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' "$MCP" -H "Authorization: Bearer $KEY_RUN" -H "$H_ACCEPT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mcp_version","arguments":{}}}'
+curl -s -o /dev/null -w '%{http_code}\n' "$MCP" -H "Authorization: Bearer $KEY_RUN" -H "$H_ACCEPT" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"incidentflow_status","arguments":{}}}'
 ```
 Expect `403`, with `scope="mcp:read mcp:tools:run mcp:tools:write"` in the challenge:
 ```bash

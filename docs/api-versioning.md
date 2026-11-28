@@ -10,8 +10,8 @@ IncidentFlow separates three independent versions. They must never be conflated.
 
 | Version | Example | Meaning | Where it appears |
 |---|---|---|---|
-| `service_version` | `1.0.54` | Version of a specific application build. | `mcp_version.data.service_version`, logs, OTEL `service.version`, image metadata, FastAPI `version`, ops-health. |
-| `api_version` | `v1` | Version of the HTTP/MCP API surface. | Every response envelope, `mcp_version`, capabilities, `X-IncidentFlow-API-Version` (HTTP). |
+| `service_version` | `1.0.54` | Version of a specific application build. | `incidentflow_status.data.server.service_version`, logs, OTEL `service.version`, image metadata, FastAPI `version`, ops-health. |
+| `api_version` | `v1` | Version of the HTTP/MCP API surface. | Every response envelope, `incidentflow_status`, capabilities, `X-IncidentFlow-API-Version` (HTTP). |
 | `schema_version` | `1.0` | Version of the response **structure** (the envelope + data schemas). | Every response envelope, `X-IncidentFlow-Schema-Version` (HTTP). |
 
 The MCP **protocol version** (negotiated by the MCP framework) is a separate
@@ -27,7 +27,7 @@ concept and is **not** mixed with any IncidentFlow version.
 3. configured `mcp_server_version` fallback.
 
 Logs, the OTEL resource, the FastAPI app version, the ops-health endpoint and the
-`mcp_version` tool all read from this function. The legacy `service_version=0.0.0`
+`incidentflow_status` tool all read from this function. The legacy `service_version=0.0.0`
 telemetry default is no longer a setting at all — it is only ever the resolver's
 output.
 
@@ -38,9 +38,9 @@ The reported runtime lane is resolved in exactly one place —
 (`dev` | `staging` | `production`). Precedence: explicit `MCP_BUILD_ENVIRONMENT`
 → build-tag prefix (`dev-*` → `dev`, `v*` → `production`) →
 `INCIDENTFLOW_ENV` / `ENVIRONMENT`. `GET /version`, `GET /healthz` and the
-`mcp_version` tool all read from this method, so the environment reported over
+`incidentflow_status` tool all read from this method, so the environment reported over
 HTTP and MCP can never disagree (previously `/version` returned `dev` while
-`mcp_version` returned `development`/`prod`).
+`incidentflow_status` returned `development`/`prod`).
 `tests/test_schema_endpoints.py::test_http_and_mcp_version_use_same_environment`
 guards the cross-surface equality.
 
@@ -66,7 +66,7 @@ guards the cross-surface equality.
 
 ## 4. Deprecation policy
 
-- Deprecations are announced in `mcp_version.deprecated_api_versions` (MCP) and via
+- Deprecations are announced in `incidentflow_status.data.server.deprecated_api_versions` (MCP) and via
   HTTP headers on legacy routes:
 
   ```http
@@ -96,9 +96,9 @@ The five tools covered by the first rollout:
 
 | Tool | Response schema id |
 |---|---|
-| `mcp_version` | `incidentflow.mcp-version.response` |
+| `incidentflow_status` | `incidentflow.incidentflow-status.response` |
 | `external_status_check` | `incidentflow.external-status-check.response` |
-| `k8s_agent_status` | `incidentflow.k8s-agent-status.response` |
+| `k8s_connection_health` | `incidentflow.k8s-connection-health.response` |
 | `argocd_connection_health` | `incidentflow.argocd-connection-health.response` |
 | `public_knowledge_search` | `incidentflow.public-knowledge-search.response` |
 
@@ -134,7 +134,7 @@ of contract metadata; the headers are a convenience mirror.
 
 ## 6. Before / after examples
 
-### `mcp_version` — before
+### `incidentflow_status` — before
 
 ```json
 {
@@ -146,7 +146,7 @@ of contract metadata; the headers are a convenience mirror.
 }
 ```
 
-### `mcp_version` — after
+### `incidentflow_status` — after
 
 ```json
 {
@@ -170,18 +170,18 @@ of contract metadata; the headers are a convenience mirror.
 }
 ```
 
-### `k8s_agent_status` — before (flat, ambiguous booleans)
+### `k8s_connection_health` — before (flat, ambiguous booleans)
 
 ```json
 { "status": "connected", "agent_online": true, "cluster_id": "c_1", "checked_at": "..." }
 ```
 
-### `k8s_agent_status` — after (enveloped, normalized `healthy`)
+### `k8s_connection_health` — after (enveloped, normalized `healthy`)
 
 ```json
 {
   "api_version": "v1", "schema_version": "1.0",
-  "schema_id": "incidentflow.k8s-agent-status.response",
+  "schema_id": "incidentflow.k8s-connection-health.response",
   "status": "success", "request_id": "req_...",
   "data": { "status": "connected", "healthy": true, "cluster_id": "c_1", "checked_at": "..." },
   "error": null,

@@ -27,7 +27,7 @@ def test_classify_traffic_uses_operational_categories() -> None:
 
 
 def test_tool_category_uses_runtime_registry_categories() -> None:
-    assert tool_category("mcp_version") == "meta"
+    assert tool_category("incidentflow_status") == "meta"
     assert tool_category("k8s_list_pods") == "kubernetes"
     assert tool_category("argocd_get_application") == "argocd"
     assert tool_category("grafana_metrics_query") == "grafana_prometheus"
@@ -77,7 +77,8 @@ def test_metrics_endpoint_exposes_registered_tool_inventory(auth_client: TestCli
     payload = auth_client.get("/metrics").text
 
     assert (
-        'mcp_registered_tools{category="meta",read_only="true",tool="mcp_version"} 1.0' in payload
+        'mcp_registered_tools{category="meta",read_only="true",tool="incidentflow_status"} 1.0'
+        in payload
     )
     assert (
         'mcp_registered_tools{category="kubernetes",read_only="true",tool="k8s_list_pods"} 1.0'

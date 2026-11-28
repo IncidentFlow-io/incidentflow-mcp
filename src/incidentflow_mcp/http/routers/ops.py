@@ -197,7 +197,7 @@ def create_ops_router(settings: Settings) -> APIRouter:
 
     @router.get("/version", summary="Service + contract version")
     async def version(request: Request) -> Response:
-        """Unauthenticated version/contract block — no secrets. Mirrors mcp_version."""
+        """Unauthenticated version/contract block, no secrets. Mirrors incidentflow_status."""
         return _contract_json(
             request,
             {

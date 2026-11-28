@@ -1,35 +1,5 @@
 {
-  "$defs": {
-    "LogsTruncation": {
-      "properties": {
-        "detail": {
-          "type": "string"
-        },
-        "hint": {
-          "type": "string"
-        },
-        "reason": {
-          "enum": [
-            "line_limit",
-            "byte_limit",
-            "result_limit"
-          ],
-          "type": "string"
-        },
-        "returned": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "reason",
-        "returned",
-        "detail",
-        "hint"
-      ],
-      "type": "object"
-    }
-  },
-  "$id": "https://incidentflow.io/schemas/tools/incidentflow.logs-get-context.response.schema.json",
+  "$id": "https://incidentflow.io/schemas/tools/incidentflow.k8s-overview.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -42,27 +12,14 @@
     "data": {
       "anyOf": [
         {
+          "additionalProperties": true,
+          "description": "cluster_overview / namespace_overview \u2014 owned scalars, opaque event lists.",
           "properties": {
-            "applied_limits": {
-              "additionalProperties": {
-                "type": "integer"
-              },
-              "type": "object"
-            },
-            "entries": {
-              "items": {
-                "additionalProperties": true,
-                "type": "object"
-              },
-              "type": "array"
-            },
-            "truncated": {
-              "type": "boolean"
-            },
-            "truncation": {
+            "checked_at": {
               "anyOf": [
                 {
-                  "$ref": "#/$defs/LogsTruncation"
+                  "format": "date-time",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -70,18 +27,81 @@
               ],
               "default": null
             },
-            "warnings": {
-              "items": {
-                "type": "string"
-              },
+            "cluster_health": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "cluster_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "cluster_name": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "findings": {
+              "items": {},
               "type": "array"
+            },
+            "namespace": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "recommendations": {
+              "items": {},
+              "type": "array"
+            },
+            "status": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "summary": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             }
           },
-          "required": [
-            "entries",
-            "truncated",
-            "applied_limits"
-          ],
           "type": "object"
         },
         {
@@ -168,7 +188,7 @@
       "type": "string"
     },
     "schema_id": {
-      "const": "incidentflow.logs-get-context.response",
+      "const": "incidentflow.k8s-overview.response",
       "type": "string"
     },
     "schema_version": {

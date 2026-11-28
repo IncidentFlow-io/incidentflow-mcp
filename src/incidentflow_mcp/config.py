@@ -12,7 +12,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Canonical runtime lanes. Inbound aliases (ENVIRONMENT / INCIDENTFLOW_ENV /
 # MCP_BUILD_ENVIRONMENT) are normalized to exactly one of these so every surface
-# — /version, /healthz, mcp_version, telemetry — reports the same value.
+# — /version, /healthz, incidentflow_status, telemetry — reports the same value.
 _ENVIRONMENT_ALIASES = {
     "dev": "dev",
     "development": "dev",
@@ -179,7 +179,7 @@ class Settings(BaseSettings):
         """Single source of truth for the reported runtime lane.
 
         Honors build metadata so a built image reports its true lane, and is used
-        by every externally-visible surface (/version, /healthz, mcp_version) so
+        by every externally-visible surface (/version, /healthz, incidentflow_status) so
         the environment reported over HTTP and MCP can never disagree.
 
         Precedence: explicit MCP_BUILD_ENVIRONMENT → build-tag prefix

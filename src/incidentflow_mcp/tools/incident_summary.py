@@ -219,7 +219,9 @@ def incident_summary_from_platform(
             for signal in incident.get("contributing_signals", [])
             if isinstance(signal, dict)
         )
-        services = list(dict.fromkeys(item for item in candidates if isinstance(item, str) and item))
+        services = list(
+            dict.fromkeys(item for item in candidates if isinstance(item, str) and item)
+        )
 
     title = str(incident.get("title") or "Incident")
     return IncidentSummaryOutput(

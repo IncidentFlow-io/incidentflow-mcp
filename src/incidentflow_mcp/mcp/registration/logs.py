@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
 from incidentflow_mcp.mcp.errors import (
+    is_tool_error,
     structured_guard_error,
     structured_tool_exception,
     tool_error,
@@ -122,48 +123,52 @@ def register_logs_tools(
             )
 
     @ctx.mcp.tool(**ctx.metadata("logs_list_sources"))
-    async def logs_list_sources() -> dict[str, Any]:
+    async def logs_list_sources(include_health: bool = False) -> dict[str, Any]:
         result = await call("logs_list_sources", "sources", {})
-        return result if isinstance(result, dict) else {"sources": result}
-
-    @ctx.mcp.tool(**ctx.metadata("logs_connection_health"))
-    async def logs_connection_health(source_id: str) -> dict[str, Any]:
-        return await call("logs_connection_health", "health", {"source_id": source_id})
+        payload = result if isinstance(result, dict) else {"sources": result}
+        if include_health and not is_tool_error(payload):
+            for source in payload.get("sources") or []:
+                source_id = source.get("id") if isinstance(source, dict) else None
+                if source_id:
+                    source["health"] = await call(
+                        "logs_list_sources", "health", {"source_id": str(source_id)}
+                    )
+        return payload
 
     @ctx.mcp.tool(**ctx.metadata("logs_query"))
     async def logs_query(
         source_id: str,
-        time_range: LogTimeRange,
+        time_range: LogTimeRange | None = None,
+        around: datetime | None = None,
         scope: LogScope | None = None,
         filters: LogFilters | None = None,
         limit: Annotated[int, Field(ge=1, le=500)] = 100,
         direction: Literal["forward", "backward"] = "backward",
     ) -> dict[str, Any]:
+        scope_payload = scope.model_dump(exclude_none=True) if scope else {}
+        if around is not None and time_range is None:
+            # Lines around one timestamp; filters and limits are set by the source.
+            context = await call(
+                "logs_query",
+                "context",
+                {"source_id": source_id, "timestamp": around.isoformat(), "scope": scope_payload},
+            )
+            return _with_truncation(context, None)
+        if time_range is None or around is not None:
+            return tool_error(
+                "INVALID_ARGUMENT",
+                "Provide either time_range for a search or around for lines near a timestamp.",
+            )
         result = await call(
             "logs_query",
             "query",
             {
                 "source_id": source_id,
                 "time_range": time_range.model_dump(mode="json"),
-                "scope": scope.model_dump(exclude_none=True) if scope else {},
+                "scope": scope_payload,
                 "filters": filters.model_dump() if filters else {},
                 "limit": limit,
                 "direction": direction,
             },
         )
         return _with_truncation(result, limit)
-
-    @ctx.mcp.tool(**ctx.metadata("logs_get_context"))
-    async def logs_get_context(
-        source_id: str, timestamp: datetime, scope: LogScope | None = None
-    ) -> dict[str, Any]:
-        result = await call(
-            "logs_get_context",
-            "context",
-            {
-                "source_id": source_id,
-                "timestamp": timestamp.isoformat(),
-                "scope": scope.model_dump(exclude_none=True) if scope else {},
-            },
-        )
-        return _with_truncation(result, None)

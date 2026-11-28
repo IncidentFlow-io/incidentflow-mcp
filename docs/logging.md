@@ -144,7 +144,7 @@ For a tool call, the request log may include:
 {
   "event": "http_request_completed",
   "mcp_request_type": "CallToolRequest",
-  "tool_name": "incidentflow_auth_status"
+  "tool_name": "incidentflow_status"
 }
 ```
 

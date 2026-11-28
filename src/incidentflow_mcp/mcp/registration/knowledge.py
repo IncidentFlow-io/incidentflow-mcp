@@ -117,8 +117,10 @@ def register_knowledge_tools(
 
     @ctx.mcp.tool(**ctx.metadata("integration_guide"))
     async def integration_guide_tool(
-        integration: Literal["kubernetes", "slack", "grafana", "argocd"],
-        goal: Literal["install", "configure", "verify", "upgrade", "troubleshoot", "uninstall"],
+        integration: Literal["kubernetes", "slack", "grafana", "argocd"] | None = None,
+        goal: Literal["install", "configure", "verify", "upgrade", "troubleshoot", "uninstall"]
+        | None = None,
+        question: str | None = None,
         method: str | None = None,
         environment: str | None = None,
         version: str | None = None,
@@ -127,39 +129,30 @@ def register_knowledge_tools(
         response_mode: Literal["compact", "full"] = "compact",
     ) -> dict[str, Any]:
         try:
-            result = await _integration_guide(
-                ctx.settings,
-                integration=integration,
-                goal=goal,
-                method=method,
-                environment=environment,
-                version=version,
-                problem=problem,
-                context=context,
-                response_mode=response_mode,
-            )
+            if integration is not None and goal is not None:
+                result = await _integration_guide(
+                    ctx.settings,
+                    integration=integration,
+                    goal=goal,
+                    method=method,
+                    environment=environment,
+                    version=version,
+                    problem=problem,
+                    context=context,
+                    response_mode=response_mode,
+                )
+            elif question:
+                # Free-text question: route to the matching integration and goal.
+                result = await _guide_me(
+                    ctx.settings, question=question, context=context, response_mode=response_mode
+                )
+            else:
+                raise ValueError("Provide integration and goal, or a free-text question to route.")
         except UnsafeIntegrationGuideTemplateError as exc:
             return structured_tool_exception(exc, code=ErrorCode.CONFLICT)
         except KnowledgeSearchAPIError as exc:
             return structured_tool_exception(exc, code=ErrorCode.UPSTREAM_ERROR)
         except ValueError as exc:
-            return structured_tool_exception(exc, code=ErrorCode.INVALID_ARGUMENT)
-        return result.model_dump(mode="json")
-
-    @ctx.mcp.tool(**ctx.metadata("guide_me"))
-    async def guide_me_tool(
-        question: str,
-        context: dict[str, Any] | None = None,
-        response_mode: Literal["compact", "full"] = "compact",
-    ) -> dict[str, Any]:
-        """Route integration-install questions to deterministic curated guidance."""
-        try:
-            result = await _guide_me(
-                ctx.settings, question=question, context=context, response_mode=response_mode
-            )
-        except UnsafeIntegrationGuideTemplateError as exc:
-            return structured_tool_exception(exc, code=ErrorCode.CONFLICT)
-        except (KnowledgeSearchAPIError, ValueError) as exc:
             return structured_tool_exception(exc, code=ErrorCode.INVALID_ARGUMENT)
         return result.model_dump(mode="json")
 

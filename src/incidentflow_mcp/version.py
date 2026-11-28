@@ -1,6 +1,6 @@
 """Single source of truth for the incidentflow-mcp service version.
 
-Runtime version, logs, OTEL resource, ops-health and the ``mcp_version`` tool all
+Runtime version, logs, OTEL resource, ops-health and the ``incidentflow_status`` tool all
 resolve their version through :func:`resolve_service_version` so telemetry can
 never drift from the value reported to clients.
 

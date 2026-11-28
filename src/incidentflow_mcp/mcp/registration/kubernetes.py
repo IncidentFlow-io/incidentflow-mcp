@@ -6,14 +6,16 @@ import asyncio
 import json
 from collections.abc import Awaitable, Callable
 from time import perf_counter
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, TypedDict
 
 from pydantic import Field
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.integrations import ResolvedIntegrationContext, attach_integration_context
+from incidentflow_mcp.mcp.compatibility.fastmcp_contracts import nested_kubernetes_failure
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
 from incidentflow_mcp.mcp.errors import structured_guard_error as _structured_guard_error
+from incidentflow_mcp.mcp.errors import tool_error
 from incidentflow_mcp.mcp.services import kubernetes_analysis as analysis
 from incidentflow_mcp.mcp.services import kubernetes_commands as commands
 from incidentflow_mcp.mcp.services.memory_context import MemoryContextService
@@ -70,6 +72,16 @@ _select_workload_pod_from_deployments = analysis._select_workload_pod_from_deplo
 _sort_events_for_display = analysis._sort_events_for_display
 _unhealthy_pod_entry = analysis._unhealthy_pod_entry
 _workload_from_pod_name = analysis._workload_from_pod_name
+
+
+class _ClusterSelector(TypedDict):
+    """Cluster selection and timeout shared by a merged tool and the read it delegates to."""
+
+    environment: str | None
+    cluster_name: str | None
+    cluster_id: str | None
+    timeout_seconds: int
+
 
 ToolGuardResolver = Callable[[str], Awaitable[ResolvedIntegrationContext | str | None]]
 BearerTokenResolver = Callable[[], str]
@@ -201,14 +213,22 @@ def register_kubernetes_tools(
         cluster_name: str | None = None,
         cluster_id: str | None = None,
         timeout_seconds: K8sTimeoutSeconds = 30,
+        include_agent_status: bool = False,
+        include_rbac: bool = False,
     ) -> dict[str, Any]:
         guard = await resolve_tool_guard("k8s_connection_health")
         if isinstance(guard, str):
             return _structured_guard_error(guard)
+        selector: _ClusterSelector = {
+            "environment": environment,
+            "cluster_name": cluster_name,
+            "cluster_id": cluster_id,
+            "timeout_seconds": timeout_seconds,
+        }
         if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
             cluster_id = cluster_id or guard.resource_id
         client = PlatformAPIAgentCommandsClient(settings)
-        return _with_integration_context(
+        payload = _with_integration_context(
             await _k8s_connection_health_payload(
                 client=client,
                 bearer_token=current_bearer_token(),
@@ -220,17 +240,22 @@ def register_kubernetes_tools(
             guard if isinstance(guard, ResolvedIntegrationContext) else None,
             settings,
         )
+        # Optional sections replace the former k8s_agent_status and k8s_rbac_check tools.
+        if include_agent_status:
+            payload["agent"] = await k8s_agent_status(**selector)
+        if include_rbac:
+            payload["rbac"] = await k8s_rbac_check(**selector)
+        return payload
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_cluster_overview"))
     async def k8s_cluster_overview(
         environment: str | None = None,
         cluster_name: str | None = None,
         cluster_id: str | None = None,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_cluster_overview")
+        guard = await resolve_tool_guard("k8s_overview")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
             cluster_id = cluster_id or guard.resource_id
         client = PlatformAPIAgentCommandsClient(settings)
@@ -274,7 +299,6 @@ def register_kubernetes_tools(
             settings,
         )
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_namespace_overview"))
     async def k8s_namespace_overview(
         namespace: str,
         environment: str | None = None,
@@ -282,9 +306,9 @@ def register_kubernetes_tools(
         cluster_id: str | None = None,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_namespace_overview")
+        guard = await resolve_tool_guard("k8s_overview")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
             cluster_id = cluster_id or guard.resource_id
         if not namespace:
@@ -327,14 +351,13 @@ def register_kubernetes_tools(
             settings,
         )
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_rbac_check"))
     async def k8s_rbac_check(
         environment: str | None = None,
         cluster_name: str | None = None,
         cluster_id: str | None = None,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_rbac_check")
+        guard = await resolve_tool_guard("k8s_connection_health")
         if isinstance(guard, str):
             return _structured_guard_error(guard)
         if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
@@ -361,14 +384,13 @@ def register_kubernetes_tools(
             settings,
         )
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_agent_status"))
     async def k8s_agent_status(
         environment: str | None = None,
         cluster_name: str | None = None,
         cluster_id: str | None = None,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_agent_status")
+        guard = await resolve_tool_guard("k8s_connection_health")
         if isinstance(guard, str):
             return _structured_guard_error(guard)
         if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
@@ -396,7 +418,7 @@ def register_kubernetes_tools(
     ) -> dict[str, Any]:
         guard = await resolve_tool_guard("k8s_list_namespaces")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         raw = await _send_k8s_agent_command(
             current_bearer_token=current_bearer_token,
             settings=settings,
@@ -424,11 +446,20 @@ def register_kubernetes_tools(
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
         consistency: Literal["cached", "fresh"] = "cached",
         max_staleness_seconds: Annotated[int | None, Field(ge=1, le=5)] = None,
+        only_unhealthy: bool = False,
     ) -> dict[str, Any]:
+        if only_unhealthy:
+            return await k8s_show_unhealthy_pods(
+                namespace=namespace,
+                environment=environment,
+                cluster_name=cluster_name,
+                cluster_id=cluster_id,
+                timeout_seconds=timeout_seconds,
+            )
         started = perf_counter()
         guard = await resolve_tool_guard("k8s_list_pods")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         params: dict[str, Any] = {"namespace": namespace} if namespace else {}
         if consistency == "fresh":
             params["consistency"] = consistency
@@ -480,7 +511,6 @@ def register_kubernetes_tools(
             )
         return result
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_get_pod"))
     async def k8s_get_pod(
         namespace: str,
         pod: str,
@@ -493,9 +523,9 @@ def register_kubernetes_tools(
         include_images: bool = True,
         include_node: bool = True,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_get_pod")
+        guard = await resolve_tool_guard("k8s_inspect_pod")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if not namespace:
             raise ValueError(_MISSING_NAMESPACE_MESSAGE)
         if detail_level not in {"summary", "standard", "debug"}:
@@ -602,7 +632,7 @@ def register_kubernetes_tools(
     ) -> dict[str, Any]:
         guard = await resolve_tool_guard("k8s_get_pod_logs")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if not namespace:
             return {"status": "failed", "error": _MISSING_NAMESPACE_MESSAGE}
         if level is not None and level.lower().strip() not in {
@@ -680,7 +710,7 @@ def register_kubernetes_tools(
     ) -> dict[str, Any]:
         guard = await resolve_tool_guard("k8s_list_events")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         raw = await _send_k8s_agent_command(
             current_bearer_token=current_bearer_token,
             settings=settings,
@@ -733,7 +763,7 @@ def register_kubernetes_tools(
     ) -> dict[str, Any]:
         guard = await resolve_tool_guard("k8s_list_deployments")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         raw = await _send_k8s_agent_command(
             current_bearer_token=current_bearer_token,
             settings=settings,
@@ -775,7 +805,7 @@ def register_kubernetes_tools(
     ) -> dict[str, Any]:
         guard = await resolve_tool_guard("k8s_list_services")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         raw = await _send_k8s_agent_command(
             current_bearer_token=current_bearer_token,
             settings=settings,
@@ -806,7 +836,6 @@ def register_kubernetes_tools(
             settings,
         )
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_get_rollout_status"))
     async def k8s_get_rollout_status(
         namespace: str,
         deployment: str | None = None,
@@ -816,9 +845,9 @@ def register_kubernetes_tools(
         cluster_id: str | None = None,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_get_rollout_status")
+        guard = await resolve_tool_guard("k8s_workload")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if not namespace:
             return {"status": "failed", "error": _MISSING_NAMESPACE_MESSAGE}
         if deployment and workload and deployment != workload:
@@ -846,7 +875,6 @@ def register_kubernetes_tools(
         payload = json.loads(raw)
         return payload if isinstance(payload, dict) else {"status": "failed", "error": raw}
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_show_unhealthy_pods"))
     async def k8s_show_unhealthy_pods(
         namespace: str | None = None,
         environment: str | None = None,
@@ -855,9 +883,9 @@ def register_kubernetes_tools(
         include_memory_context: bool = False,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_show_unhealthy_pods")
+        guard = await resolve_tool_guard("k8s_list_pods")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         result = await _fetch_pods_for_analysis(
             current_bearer_token=current_bearer_token,
             settings=settings,
@@ -921,7 +949,6 @@ def register_kubernetes_tools(
             settings,
         )
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_analyze_workload"))
     async def k8s_analyze_workload(
         workload: Annotated[
             str,
@@ -946,9 +973,9 @@ def register_kubernetes_tools(
         exclude_loggers: list[str] | None = None,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_analyze_workload")
+        guard = await resolve_tool_guard("k8s_workload")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if not namespace:
             return {"status": "failed", "error": _MISSING_NAMESPACE_MESSAGE}
         if not workload:
@@ -1180,7 +1207,6 @@ def register_kubernetes_tools(
             settings,
         )
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_describe_pod"))
     async def k8s_describe_pod(
         namespace: str,
         pod: str,
@@ -1191,9 +1217,9 @@ def register_kubernetes_tools(
         include_memory_context: bool = False,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_describe_pod")
+        guard = await resolve_tool_guard("k8s_inspect_pod")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if not namespace:
             return {"status": "failed", "error": _MISSING_NAMESPACE_MESSAGE}
 
@@ -1226,7 +1252,6 @@ def register_kubernetes_tools(
             settings,
         )
 
-    @ctx.mcp.tool(**ctx.metadata("k8s_debug_pod"))
     async def k8s_debug_pod(
         namespace: str,
         pod: str,
@@ -1238,9 +1263,9 @@ def register_kubernetes_tools(
         include_memory_context: bool = True,
         timeout_seconds: K8sTimeoutSeconds = 30,
     ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_debug_pod")
+        guard = await resolve_tool_guard("k8s_inspect_pod")
         if isinstance(guard, str):
-            return {"status": "failed", "error": guard}
+            return _structured_guard_error(guard)
         if not namespace:
             return {"status": "failed", "error": _MISSING_NAMESPACE_MESSAGE}
 
@@ -1428,3 +1453,130 @@ def register_kubernetes_tools(
             guard if isinstance(guard, ResolvedIntegrationContext) else None,
             settings,
         )
+
+    # ------------------------------------------------------------------
+    # Merged tools. Each one selects the depth or scope of a single read and
+    # delegates to the implementation of the tool it replaces.
+    # ------------------------------------------------------------------
+
+    @ctx.mcp.tool(**ctx.metadata("k8s_inspect_pod"))
+    async def k8s_inspect_pod(
+        namespace: str,
+        pod: str,
+        detail: Literal["status", "describe", "debug"] = "describe",
+        include_details: bool = False,
+        tail_lines: Annotated[int, Field(ge=1, le=500)] = 100,
+        include_memory_context: bool = False,
+        environment: str | None = None,
+        cluster_name: str | None = None,
+        cluster_id: str | None = None,
+        timeout_seconds: K8sTimeoutSeconds = 30,
+    ) -> dict[str, Any]:
+        selector: _ClusterSelector = {
+            "environment": environment,
+            "cluster_name": cluster_name,
+            "cluster_id": cluster_id,
+            "timeout_seconds": timeout_seconds,
+        }
+        if detail == "status":
+            return _hoist_k8s_failure(
+                await k8s_get_pod(
+                    namespace=namespace,
+                    pod=pod,
+                    detail_level="standard" if include_details else "summary",
+                    **selector,
+                )
+            )
+        if detail == "debug":
+            return await k8s_debug_pod(
+                namespace=namespace,
+                pod=pod,
+                tail_lines=tail_lines,
+                include_evidence_details=include_details,
+                include_memory_context=include_memory_context,
+                **selector,
+            )
+        return await k8s_describe_pod(
+            namespace=namespace,
+            pod=pod,
+            include_details=include_details,
+            include_memory_context=include_memory_context,
+            **selector,
+        )
+
+    @ctx.mcp.tool(**ctx.metadata("k8s_overview"))
+    async def k8s_overview(
+        namespace: str | None = None,
+        environment: str | None = None,
+        cluster_name: str | None = None,
+        cluster_id: str | None = None,
+        timeout_seconds: K8sTimeoutSeconds = 30,
+    ) -> dict[str, Any]:
+        selector: _ClusterSelector = {
+            "environment": environment,
+            "cluster_name": cluster_name,
+            "cluster_id": cluster_id,
+            "timeout_seconds": timeout_seconds,
+        }
+        if namespace:
+            return await k8s_namespace_overview(namespace=namespace, **selector)
+        return await k8s_cluster_overview(**selector)
+
+    @ctx.mcp.tool(**ctx.metadata("k8s_workload"))
+    async def k8s_workload(
+        workload: Annotated[
+            str,
+            Field(
+                min_length=1,
+                description=(
+                    "Deployment or Pod name to inspect, for example checkout-api or "
+                    "checkout-api-7f9c6d7d8b-abcde. Do not include kind/ prefixes."
+                ),
+            ),
+        ],
+        namespace: Annotated[
+            str,
+            Field(min_length=1, description="Kubernetes namespace containing the workload."),
+        ],
+        detail: Literal["rollout", "analyze"] = "analyze",
+        tail_lines: Annotated[int, Field(ge=1, le=1000)] = 100,
+        include_memory_context: bool = True,
+        include_raw_logs: bool = False,
+        exclude_loggers: list[str] | None = None,
+        environment: str | None = None,
+        cluster_name: str | None = None,
+        cluster_id: str | None = None,
+        timeout_seconds: K8sTimeoutSeconds = 30,
+    ) -> dict[str, Any]:
+        selector: _ClusterSelector = {
+            "environment": environment,
+            "cluster_name": cluster_name,
+            "cluster_id": cluster_id,
+            "timeout_seconds": timeout_seconds,
+        }
+        if detail == "rollout":
+            return _hoist_k8s_failure(
+                await k8s_get_rollout_status(namespace=namespace, workload=workload, **selector)
+            )
+        return await k8s_analyze_workload(
+            workload=workload,
+            namespace=namespace,
+            tail_lines=tail_lines,
+            include_memory_context=include_memory_context,
+            include_raw_logs=include_raw_logs,
+            exclude_loggers=exclude_loggers,
+            **selector,
+        )
+
+
+def _hoist_k8s_failure(result: dict[str, Any]) -> dict[str, Any]:
+    """Report a failed direct agent command as a tool error, as the old tools did."""
+    failure = nested_kubernetes_failure(result)
+    if failure is None:
+        return result
+    return tool_error(
+        failure["code"],
+        failure["message"],
+        retryable=failure["retryable"],
+        details=failure["details"],
+    )

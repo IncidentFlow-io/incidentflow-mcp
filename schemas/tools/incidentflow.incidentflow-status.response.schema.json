@@ -1,31 +1,12 @@
 {
   "$defs": {
-    "K8sPermissionResult": {
-      "additionalProperties": false,
+    "AuthStatusData": {
+      "additionalProperties": true,
       "properties": {
-        "allowed": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+        "authenticated": {
+          "type": "boolean"
         },
-        "error_code": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "message": {
+        "environment": {
           "anyOf": [
             {
               "type": "string"
@@ -37,15 +18,19 @@
           "default": null
         }
       },
+      "required": [
+        "authenticated"
+      ],
       "type": "object"
     },
-    "K8sRbacPermissions": {
+    "MCPVersionData": {
       "additionalProperties": false,
+      "description": "`mcp_version` \u2014 fully owned, strict.\n\nVersion fields are named distinctly from the envelope (`current_api_version`,\n`contract_version`) so `data` never duplicates `envelope.api_version` /\n`envelope.schema_version` (review #3, #4).",
       "properties": {
-        "get_logs": {
+        "built_at": {
           "anyOf": [
             {
-              "$ref": "#/$defs/K8sPermissionResult"
+              "type": "string"
             },
             {
               "type": "null"
@@ -53,10 +38,10 @@
           ],
           "default": null
         },
-        "list_deployments": {
+        "commit": {
           "anyOf": [
             {
-              "$ref": "#/$defs/K8sPermissionResult"
+              "type": "string"
             },
             {
               "type": "null"
@@ -64,10 +49,46 @@
           ],
           "default": null
         },
-        "list_events": {
+        "contract_version": {
+          "type": "string"
+        },
+        "current_api_version": {
+          "type": "string"
+        },
+        "deprecated_api_versions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "environment": {
+          "type": "string"
+        },
+        "image": {
+          "$ref": "#/$defs/MCPVersionImage"
+        },
+        "service": {
+          "type": "string"
+        },
+        "service_version": {
+          "type": "string"
+        },
+        "supported_api_versions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "supported_schema_versions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "tag": {
           "anyOf": [
             {
-              "$ref": "#/$defs/K8sPermissionResult"
+              "type": "string"
             },
             {
               "type": "null"
@@ -75,44 +96,106 @@
           ],
           "default": null
         },
-        "list_namespaces": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/K8sPermissionResult"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "list_pods": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/K8sPermissionResult"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "list_services": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/K8sPermissionResult"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
+        "tools": {
+          "$ref": "#/$defs/MCPVersionTools"
         }
       },
+      "required": [
+        "service",
+        "service_version",
+        "current_api_version",
+        "contract_version",
+        "supported_api_versions",
+        "supported_schema_versions",
+        "deprecated_api_versions",
+        "environment",
+        "tools",
+        "image"
+      ],
+      "type": "object"
+    },
+    "MCPVersionImage": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "signature_identity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "signature_issuer": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "signature_verified": {
+          "type": "boolean"
+        },
+        "signed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "signed",
+        "signature_verified"
+      ],
+      "type": "object"
+    },
+    "MCPVersionTools": {
+      "additionalProperties": false,
+      "properties": {
+        "meta": {
+          "type": "integer"
+        },
+        "operational": {
+          "type": "integer"
+        },
+        "registered": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "registered",
+        "operational",
+        "meta"
+      ],
       "type": "object"
     }
   },
-  "$id": "https://incidentflow.io/schemas/tools/incidentflow.k8s-rbac-check.response.schema.json",
+  "$id": "https://incidentflow.io/schemas/tools/incidentflow.incidentflow-status.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
   "properties": {
@@ -126,46 +209,18 @@
       "anyOf": [
         {
           "additionalProperties": false,
-          "description": "`k8s_rbac_check` \u2014 strict.",
+          "description": "`incidentflow_status` \u2014 server build plus authenticated session.",
           "properties": {
-            "checked_at": {
-              "format": "date-time",
-              "type": "string"
+            "auth": {
+              "$ref": "#/$defs/AuthStatusData"
             },
-            "cluster_id": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
-            "meta": {
-              "anyOf": [
-                {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
-            "permissions": {
-              "$ref": "#/$defs/K8sRbacPermissions"
-            },
-            "read_only": {
-              "type": "boolean"
+            "server": {
+              "$ref": "#/$defs/MCPVersionData"
             }
           },
           "required": [
-            "read_only",
-            "checked_at",
-            "permissions"
+            "server",
+            "auth"
           ],
           "type": "object"
         },
@@ -253,7 +308,7 @@
       "type": "string"
     },
     "schema_id": {
-      "const": "incidentflow.k8s-rbac-check.response",
+      "const": "incidentflow.incidentflow-status.response",
       "type": "string"
     },
     "schema_version": {

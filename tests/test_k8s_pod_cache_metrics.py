@@ -96,10 +96,10 @@ async def test_unhealthy_tool_requests_health_index_and_preserves_live_errors(mo
         return json.dumps(next(responses))
 
     monkeypatch.setattr(kubernetes, "_send_k8s_agent_command", send)
-    result = await registered["k8s_show_unhealthy_pods"](namespace="shop")
+    result = await registered["k8s_list_pods"](namespace="shop", only_unhealthy=True)
     assert [pod["name"] for pod in result["data"]["unhealthy_pods"]] == ["waiting"]
     assert result["data"]["completed_count"] == 1
-    assert await registered["k8s_show_unhealthy_pods"](namespace="shop") == unavailable
+    assert await registered["k8s_list_pods"](namespace="shop", only_unhealthy=True) == unavailable
 
 
 @pytest.mark.asyncio
@@ -112,7 +112,7 @@ async def test_unhealthy_tool_without_findings_does_not_claim_all_healthy(monkey
         )
 
     monkeypatch.setattr(kubernetes, "_send_k8s_agent_command", send)
-    result = await registered["k8s_show_unhealthy_pods"](namespace="shop")
+    result = await registered["k8s_list_pods"](namespace="shop", only_unhealthy=True)
     assert result["data"]["count"] == 0
     assert "All pods are healthy" not in json.dumps(result)
     assert result["summary"] == (

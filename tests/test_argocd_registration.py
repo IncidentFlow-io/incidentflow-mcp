@@ -10,8 +10,6 @@ ARGOCD_TOOLS = {
     "argocd_list_applications",
     "argocd_get_application",
     "argocd_get_application_resources",
-    "argocd_get_sync_history",
-    "argocd_get_last_operation",
     "argocd_find_recent_deployments",
     "argocd_analyze_application",
 }
@@ -39,11 +37,10 @@ def test_required_inputs_declared() -> None:
     assert specs["argocd_find_recent_deployments"].input_schema["required"] == []
     assert specs["argocd_get_application"].input_schema["required"] == ["name"]
     assert specs["argocd_get_application_resources"].input_schema["required"] == ["name"]
-    assert specs["argocd_get_sync_history"].input_schema["required"] == ["name"]
-    assert specs["argocd_get_last_operation"].input_schema["required"] == ["name"]
-    last_op_props = specs["argocd_get_last_operation"].input_schema["properties"]
-    assert last_op_props["response_mode"]["default"] == "compact"
-    assert last_op_props["resource_limit"]["maximum"] == 200
+    app_props = specs["argocd_get_application"].input_schema["properties"]
+    assert app_props["include"]["items"]["enum"] == ["sync_history", "last_operation"]
+    assert app_props["sync_history_limit"]["maximum"] == 100
+    assert app_props["resource_limit"]["maximum"] == 200
     assert specs["argocd_analyze_application"].input_schema["required"] == ["name"]
 
 
@@ -60,7 +57,10 @@ async def test_server_registers_argocd_tools() -> None:
     assert (
         tools["argocd_find_recent_deployments"].inputSchema["properties"]["limit"]["maximum"] == 200
     )
-    assert tools["argocd_get_sync_history"].inputSchema["properties"]["limit"]["maximum"] == 100
+    assert (
+        tools["argocd_get_application"].inputSchema["properties"]["sync_history_limit"]["maximum"]
+        == 100
+    )
     assert tools["argocd_get_application"].inputSchema["properties"]["name"]["minLength"] == 1
     assert tools["argocd_get_application"].inputSchema["properties"]["response_mode"]["enum"] == [
         "compact",

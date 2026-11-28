@@ -74,7 +74,9 @@ async def _no_docs(*args: Any, **kwargs: Any) -> tuple[list[GuideSource], list[s
 
 
 @pytest.mark.asyncio
-async def test_new_kubernetes_install_returns_only_the_identifier_question(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_new_kubernetes_install_returns_only_the_identifier_question(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(integration_guide_module, "_fetch_sources", _no_docs)
     result = await integration_guide(
         object(),  # type: ignore[arg-type]
@@ -92,7 +94,9 @@ async def test_new_kubernetes_install_returns_only_the_identifier_question(monke
 
 
 @pytest.mark.asyncio
-async def test_kubernetes_install_with_identifier_returns_the_expected_next_dialogue(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_kubernetes_install_with_identifier_returns_the_expected_next_dialogue(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(integration_guide_module, "_fetch_sources", _no_docs)
     result = await integration_guide(
         object(),  # type: ignore[arg-type]
@@ -110,13 +114,19 @@ async def test_kubernetes_install_with_identifier_returns_the_expected_next_dial
         "verify_connection",
     ]
     assert result.verification == []
-    assert "именно `production-eu1` через `k8s_agent_status`" in result.summary
+    assert "именно `production-eu1` через `k8s_connection_health`" in result.summary
 
 
 @pytest.mark.asyncio
-async def test_kubernetes_verify_requires_explicit_helm_completion(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_kubernetes_verify_requires_explicit_helm_completion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(integration_guide_module, "_fetch_sources", _no_docs)
-    base = {"integration": "kubernetes", "goal": "verify", "context": {"cluster_identifier": "production-eu1"}}
+    base = {
+        "integration": "kubernetes",
+        "goal": "verify",
+        "context": {"cluster_identifier": "production-eu1"},
+    }
     blocked = await integration_guide(object(), **base)  # type: ignore[arg-type]
     ready = await integration_guide(
         object(),  # type: ignore[arg-type]
@@ -128,11 +138,13 @@ async def test_kubernetes_verify_requires_explicit_helm_completion(monkeypatch: 
     assert blocked.status == "needs_input"
     assert blocked.missing_inputs == ["helm_install_completed"]
     assert ready.status == "success"
-    assert any(check.tool_name == "k8s_agent_status" for check in ready.verification)
+    assert any(check.tool_name == "k8s_connection_health" for check in ready.verification)
 
 
 @pytest.mark.asyncio
-async def test_guide_me_routes_user_completion_to_kubernetes_verify(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_guide_me_routes_user_completion_to_kubernetes_verify(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(integration_guide_module, "_fetch_sources", _no_docs)
     result = await guide_me(
         object(),  # type: ignore[arg-type]
@@ -142,11 +154,13 @@ async def test_guide_me_routes_user_completion_to_kubernetes_verify(monkeypatch:
 
     assert result.goal == "verify"
     assert result.integration == "kubernetes"
-    assert any(check.tool_name == "k8s_agent_status" for check in result.verification)
+    assert any(check.tool_name == "k8s_connection_health" for check in result.verification)
 
 
 @pytest.mark.asyncio
-async def test_kubernetes_identifier_rejects_helm_value_injection(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_kubernetes_identifier_rejects_helm_value_injection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(integration_guide_module, "_fetch_sources", _no_docs)
     with pytest.raises(ValueError, match="DNS label"):
         await integration_guide(
@@ -173,7 +187,11 @@ def test_kubernetes_install_requirements_cover_safe_helm_prerequisites() -> None
 
 def test_kubernetes_helm_install_uses_bootstrap_secret_not_token_value() -> None:
     provider = GUIDE_PROVIDERS["kubernetes"]
-    step = next(step for step in provider.steps("install", "helm", {"cluster_identifier": "prod-eu-1"}) if step.id == "install_helm_chart")
+    step = next(
+        step
+        for step in provider.steps("install", "helm", {"cluster_identifier": "prod-eu-1"})
+        if step.id == "install_helm_chart"
+    )
     command = step.command_template or ""
     assert "registrationTokenSecretName=incidentflow-k8s-agent-bootstrap" in command
     assert "registrationToken=" not in command
@@ -186,7 +204,11 @@ def test_kubernetes_helm_install_uses_bootstrap_secret_not_token_value() -> None
 
 def test_kubernetes_hosted_install_contract_has_no_internal_or_secret_values() -> None:
     provider = GUIDE_PROVIDERS["kubernetes"]
-    step = next(step for step in provider.steps("install", "helm", {"cluster_identifier": "prod-eu-1"}) if step.id == "install_helm_chart")
+    step = next(
+        step
+        for step in provider.steps("install", "helm", {"cluster_identifier": "prod-eu-1"})
+        if step.id == "install_helm_chart"
+    )
     payload = step.model_dump_json()
     for forbidden in (
         "platformUrl",
@@ -200,13 +222,19 @@ def test_kubernetes_hosted_install_contract_has_no_internal_or_secret_values() -
 
 
 def test_kubernetes_install_without_cluster_identifier_blocks_helm_command() -> None:
-    step = next(step for step in GUIDE_PROVIDERS["kubernetes"].steps("install", "helm", {}) if step.id == "install_helm_chart")
+    step = next(
+        step
+        for step in GUIDE_PROVIDERS["kubernetes"].steps("install", "helm", {})
+        if step.id == "install_helm_chart"
+    )
     assert step.state == "blocked"
     assert step.command is None
 
 
 def test_kubernetes_install_uses_required_safe_step_sequence() -> None:
-    steps = GUIDE_PROVIDERS["kubernetes"].steps("install", "helm", {"cluster_identifier": "prod-eu-1"})
+    steps = GUIDE_PROVIDERS["kubernetes"].steps(
+        "install", "helm", {"cluster_identifier": "prod-eu-1"}
+    )
     assert [step.id for step in steps] == [
         "register_agent",
         "create_bootstrap_secret",
@@ -241,7 +269,16 @@ def test_stale_raw_token_template_is_suppressed(unsafe_template: str) -> None:
                 command_template=unsafe_template,
             )
         ],
-        sources=[GuideSource(document_id="test", title="test", url="https://docs.example.test", section="test", docs_version="v1", updated_at="2026-10-27")],
+        sources=[
+            GuideSource(
+                document_id="test",
+                title="test",
+                url="https://docs.example.test",
+                section="test",
+                docs_version="v1",
+                updated_at="2026-10-27",
+            )
+        ],
         security_notes=["test"],
     )
     with pytest.raises(UnsafeIntegrationGuideTemplateError, match="outdated"):
@@ -257,13 +294,14 @@ def test_guide_me_routing_sends_kubernetes_install_language_to_curated_guide() -
 
 def test_kubernetes_verify_includes_read_only_rbac_and_remediation() -> None:
     checks = GUIDE_PROVIDERS["kubernetes"].verification("verify")
-    rbac = next(check for check in checks if check.tool_name == "k8s_rbac_check")
+    rbac = next(check for check in checks if (check.arguments or {}).get("include_rbac") is True)
+    assert rbac.tool_name == "k8s_connection_health"
     assert rbac.expected == {"read_only": True}
     assert "If permissions are missing" in rbac.description
 
 
 def test_verification_tools_are_correct() -> None:
-    assert GUIDE_PROVIDERS["kubernetes"].verification_tool == "k8s_agent_status"
+    assert GUIDE_PROVIDERS["kubernetes"].verification_tool == "k8s_connection_health"
     assert GUIDE_PROVIDERS["slack"].verification_tool == "incidentflow_integrations_status"
     assert GUIDE_PROVIDERS["grafana"].verification_tool == "grafana_connection_health"
     assert GUIDE_PROVIDERS["argocd"].verification_tool == "argocd_connection_health"
@@ -313,7 +351,7 @@ async def test_kubernetes_verify_needs_input_without_cluster_uses_placeholder(
     text = result.model_dump_json()
     assert "cluster ''" not in text
     assert "''" not in " ".join(step.instruction for step in result.steps)
-    agent_step = next(step for step in result.steps if "k8s_agent_status" in step.instruction)
+    agent_step = next(step for step in result.steps if "k8s_connection_health" in step.instruction)
     assert "<cluster-id>" in agent_step.instruction
 
 
@@ -328,6 +366,6 @@ async def test_kubernetes_verify_with_cluster_names_it_in_agent_status_step(
         goal="verify",
         context={"cluster_identifier": "production-eu1"},
     )
-    agent_step = next(step for step in result.steps if "k8s_agent_status" in step.instruction)
+    agent_step = next(step for step in result.steps if "k8s_connection_health" in step.instruction)
     assert "cluster 'production-eu1'" in agent_step.instruction
     assert "<cluster-id>" not in agent_step.instruction

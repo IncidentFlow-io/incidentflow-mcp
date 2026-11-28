@@ -84,6 +84,14 @@ class ListDashboardsOutput(BaseModel):
     returned: int = 0
 
 
+class ExtractedQueryItem(BaseModel):
+    panel_id: int | None = None
+    panel_title: str = ""
+    ref_id: str | None = None
+    datasource_uid: str | None = None
+    expr: str
+
+
 class DashboardDetailOutput(BaseModel):
     # Platform passes dashboard metadata through; keep unknown fields.
     model_config = ConfigDict(extra="allow")
@@ -91,14 +99,8 @@ class DashboardDetailOutput(BaseModel):
     uid: str = ""
     title: str = ""
     folder: str | None = None
-
-
-class ExtractedQueryItem(BaseModel):
-    panel_id: int | None = None
-    panel_title: str = ""
-    ref_id: str | None = None
-    datasource_uid: str | None = None
-    expr: str
+    # Set when the caller asks for the PromQL expressions of the dashboard panels.
+    panel_queries: list[ExtractedQueryItem] | None = None
 
 
 class ExtractQueriesOutput(BaseModel):

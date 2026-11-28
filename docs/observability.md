@@ -2,7 +2,7 @@
 
 See also: [Logging](logging.md) and
 [Integration Status Tools and Metrics](integration-status-tools-and-metrics.md)
-for `incidentflow_auth_status`, `incidentflow_integrations_status`, integration guard
+for `incidentflow_status`, `incidentflow_integrations_status`, integration guard
 metrics, and `curl | jq` verification commands.
 
 ## Architecture Summary

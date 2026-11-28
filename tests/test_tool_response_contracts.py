@@ -1,7 +1,7 @@
 """Contract tests for the canonical versioned MCP response envelope.
 
 Covers the five representative tools selected for the first rollout:
-``mcp_version``, ``external_status_check``, ``k8s_agent_status``,
+``incidentflow_status``, ``external_status_check``, ``k8s_connection_health``,
 ``argocd_connection_health`` and ``public_knowledge_search``.
 
 Verifies:
@@ -20,6 +20,7 @@ import jsonschema
 import pytest
 from mcp.types import CallToolResult
 
+from incidentflow_mcp.auth.context import clear_current_auth_context, set_current_auth_context
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.mcp.server import create_mcp_server
 from incidentflow_mcp.tools.contracts import (
@@ -48,10 +49,10 @@ ENVELOPE_KEYS = {
 }
 
 SELECTED_TOOLS = (
-    "mcp_version",
+    "incidentflow_status",
     "external_status_check",
     "incident_summary",
-    "k8s_agent_status",
+    "k8s_connection_health",
     "argocd_connection_health",
     "public_knowledge_search",
 )
@@ -69,12 +70,12 @@ def _test_settings() -> Settings:
 
 # --- envelope structure -----------------------------------------------------
 def test_success_envelope_has_exactly_the_eight_keys() -> None:
-    env = success_envelope({"x": 1}, tool_name="mcp_version")
+    env = success_envelope({"x": 1}, tool_name="incidentflow_status")
     assert set(env) == ENVELOPE_KEYS
     assert env["status"] == "success"
     assert env["api_version"] == "v1"
     assert env["schema_version"] == "1.0"
-    assert env["schema_id"] == "incidentflow.mcp-version.response"
+    assert env["schema_id"] == "incidentflow.incidentflow-status.response"
     assert env["error"] is None
     assert env["request_id"].startswith("req_")
     assert set(env["meta"]) == {"generated_at", "truncated", "warnings"}
@@ -111,7 +112,7 @@ def test_error_envelope_matches_reference_shape() -> None:
     ],
 )
 def test_error_default_retryability(code: ErrorCode, expected_retryable: bool) -> None:
-    env = error_envelope(tool_name="mcp_version", code=code, message="x")
+    env = error_envelope(tool_name="incidentflow_status", code=code, message="x")
     assert env["error"]["retryable"] is expected_retryable
 
 
@@ -139,17 +140,20 @@ def test_success_and_error_validate_against_generated_schema(tool_name: str) -> 
     schema = build_output_schema(tool_name)
     # A minimal but representative success payload per tool.
     data_by_tool = {
-        "mcp_version": {
-            "service": "incidentflow-mcp",
-            "service_version": "1.0.54",
-            "current_api_version": "v1",
-            "contract_version": "1.0",
-            "supported_api_versions": ["v1"],
-            "supported_schema_versions": ["1.0"],
-            "deprecated_api_versions": [],
-            "environment": "dev",
-            "tools": {"registered": 48, "operational": 44, "meta": 4},
-            "image": {"signed": False, "signature_verified": False},
+        "incidentflow_status": {
+            "auth": {"authenticated": True, "environment": "dev"},
+            "server": {
+                "service": "incidentflow-mcp",
+                "service_version": "1.0.54",
+                "current_api_version": "v1",
+                "contract_version": "1.0",
+                "supported_api_versions": ["v1"],
+                "supported_schema_versions": ["1.0"],
+                "deprecated_api_versions": [],
+                "environment": "dev",
+                "tools": {"registered": 48, "operational": 44, "meta": 4},
+                "image": {"signed": False, "signature_verified": False},
+            },
         },
         "external_status_check": {
             "mode": "async",
@@ -163,7 +167,7 @@ def test_success_and_error_validate_against_generated_schema(tool_name: str) -> 
             "job_status": "dispatched",
             "poll_after_seconds": 2,
         },
-        "k8s_agent_status": {
+        "k8s_connection_health": {
             "status": "connected",
             "healthy": True,
             "checked_at": "2026-08-07T09:29:30Z",
@@ -224,19 +228,33 @@ def test_registered_output_schemas_are_precise_per_tool() -> None:
 
 # --- end-to-end through the wrapper -----------------------------------------
 @pytest.mark.asyncio
-async def test_mcp_version_end_to_end_is_enveloped_and_valid(
+async def test_incidentflow_status_end_to_end_is_enveloped_and_valid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr("incidentflow_mcp.config._settings", _test_settings())
     mcp = create_mcp_server()
     tools = {t.name: t for t in mcp._tool_manager.list_tools()}
 
-    result = await mcp._tool_manager.call_tool("mcp_version", {})
+    set_current_auth_context(
+        {
+            "authenticated": True,
+            "auth_method": "oauth",
+            "bearer_token": "token",
+            "client_id": "oauth-client",
+            "workspace_id": "ws_dev",
+            "workspace_role": "owner",
+            "user_id": "user_123",
+        }
+    )
+    try:
+        result = await mcp._tool_manager.call_tool("incidentflow_status", {})
+    finally:
+        clear_current_auth_context()
     assert set(result) == ENVELOPE_KEYS
     assert result["status"] == "success"
-    jsonschema.validate(result, tools["mcp_version"].fn_metadata.output_schema)
+    jsonschema.validate(result, tools["incidentflow_status"].fn_metadata.output_schema)
 
-    data = result["data"]
+    data = result["data"]["server"]
     assert data["service"] == "incidentflow-mcp"
     assert data["current_api_version"] == "v1"
     assert data["supported_api_versions"] == ["v1"]
@@ -279,5 +297,5 @@ def test_export_writes_common_and_per_tool_schemas(tmp_path: Path) -> None:
     assert len(written) == len(specs) + 2
     assert (tmp_path / "incidentflow.common.error.schema.json").exists()
     assert (tmp_path / "incidentflow.common.envelope.schema.json").exists()
-    assert (tmp_path / "incidentflow.mcp-version.response.schema.json").exists()
+    assert (tmp_path / "incidentflow.incidentflow-status.response.schema.json").exists()
     assert (tmp_path / "incidentflow.external-status-check.response.schema.json").exists()

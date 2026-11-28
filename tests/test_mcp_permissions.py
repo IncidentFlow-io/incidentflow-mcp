@@ -38,7 +38,11 @@ def test_requirement_follows_jsonrpc_method_and_tool() -> None:
     assert requirement_for_payload(_call("k8s_list_pods")).scope == SCOPE_TOOLS_RUN
     assert requirement_for_payload(_call("knowledge_upsert")).scope == SCOPE_TOOLS_WRITE
     assert requirement_for_payload(None).scope == SCOPE_READ
-    batch = [{"method": "tools/list"}, _call("knowledge_upsert"), _call("mcp_version")]
+    batch = [
+        {"method": "tools/list"},
+        _call("knowledge_upsert"),
+        _call("incidentflow_capabilities"),
+    ]
     assert requirement_for_payload(batch).scope == SCOPE_TOOLS_WRITE
 
 
@@ -55,12 +59,12 @@ def test_scope_hierarchy() -> None:
 @pytest.mark.parametrize(
     ("granted", "tool", "expected"),
     [
-        ([SCOPE_READ], "mcp_version", "deny"),
-        ([SCOPE_TOOLS_RUN], "mcp_version", "allow"),
+        ([SCOPE_READ], "incidentflow_capabilities", "deny"),
+        ([SCOPE_TOOLS_RUN], "incidentflow_capabilities", "allow"),
         ([SCOPE_TOOLS_RUN], "knowledge_upsert", "deny"),
         ([SCOPE_TOOLS_WRITE], "knowledge_upsert", "allow"),
-        (["incidents:read"], "mcp_version", "deny"),
-        ([], "mcp_version", "deny"),
+        (["incidents:read"], "incidentflow_capabilities", "deny"),
+        ([], "incidentflow_capabilities", "deny"),
     ],
 )
 def test_decisions(granted, tool, expected) -> None:
@@ -123,7 +127,7 @@ def test_read_only_token_can_discover_but_not_call_tools(monkeypatch) -> None:
     client, token = _client(monkeypatch, [SCOPE_READ])
     with client:
         listed = _post(client, token, {"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
-        called = _post(client, token, _call("mcp_version"))
+        called = _post(client, token, _call("incidentflow_capabilities"))
 
     assert listed.status_code == 200
     assert called.status_code == 403
@@ -137,11 +141,13 @@ def test_read_only_token_can_discover_but_not_call_tools(monkeypatch) -> None:
 def test_run_token_calls_read_tools_but_not_write_tools(monkeypatch) -> None:
     client, token = _client(monkeypatch, [SCOPE_TOOLS_RUN])
     with client:
-        read = _post(client, token, _call("mcp_version"))
+        read = _post(client, token, _call("incidentflow_capabilities"))
         write = _post(client, token, _call("knowledge_upsert"))
 
     assert read.status_code == 200
-    assert '"isError":false' in read.text.replace(" ", "") or "mcp-version" in read.text
+    assert (
+        '"isError":false' in read.text.replace(" ", "") or "incidentflow-capabilities" in read.text
+    )
     assert write.status_code == 403
     assert "mcp:tools:write" in write.headers["WWW-Authenticate"]
 
@@ -157,7 +163,7 @@ def test_write_token_reaches_write_tool(monkeypatch) -> None:
 def test_no_header_challenge_advertises_read_and_run(monkeypatch) -> None:
     client, _ = _client(monkeypatch, [SCOPE_READ])
     with client:
-        response = client.post("/mcp", json=_call("mcp_version"))
+        response = client.post("/mcp", json=_call("incidentflow_capabilities"))
     assert response.status_code == 401
     assert 'scope="mcp:read mcp:tools:run"' in response.headers["WWW-Authenticate"]
 
@@ -226,7 +232,7 @@ def test_introspected_api_key_scopes_and_exchange(monkeypatch) -> None:
     monkeypatch.setattr(middleware, "_set_auth_context", capture)
     client = TestClient(create_app(), raise_server_exceptions=False)
     with client:
-        ok = _post(client, "if_wst_example", _call("mcp_version"))
+        ok = _post(client, "if_wst_example", _call("incidentflow_capabilities"))
         denied = _post(client, "if_wst_example", _call("knowledge_upsert"))
 
     assert ok.status_code == 200

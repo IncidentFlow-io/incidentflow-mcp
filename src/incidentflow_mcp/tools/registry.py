@@ -35,7 +35,7 @@ class ToolSpec:
                 self.supports_shared_dev_fallback = True
             elif self.name.startswith("grafana_") or self.name == "analyze_dashboard_health":
                 self.required_integration = "grafana"
-            elif self.name.startswith("slack_") or self.name == "incident_thread_summary":
+            elif self.name.startswith("slack_"):
                 self.required_integration = "slack"
             elif self.name.startswith("argocd_"):
                 self.required_integration = "argocd"
@@ -254,40 +254,6 @@ _TOOL_SPECS: list[ToolSpec] = [
         structured_output=True,
     ),
     ToolSpec(
-        name="mcp_version",
-        title="Show MCP Server Version",
-        description=(
-            "Returns the IncidentFlow MCP server version, release tag, build commit, "
-            "container image provenance, deployment environment, registered tool counts, "
-            "and server identity. Use this to verify which MCP build is currently serving "
-            "tools after a deployment. "
-            f"{_READ_ONLY_LOCAL_JUSTIFICATION}"
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {},
-            "required": [],
-        },
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="incidentflow_auth_status",
-        title="Show IncidentFlow Auth Status",
-        description=(
-            "Show the authenticated IncidentFlow user, active workspace, workspace role, "
-            "and runtime environment. "
-            f"{_READ_ONLY_LOCAL_JUSTIFICATION}"
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {},
-            "additionalProperties": False,
-        },
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
         name="incidentflow_integrations_status",
         title="Show IncidentFlow Integrations Status",
         description=(
@@ -309,8 +275,10 @@ _TOOL_SPECS: list[ToolSpec] = [
         description=(
             "Returns a structured, documentation-backed guide for connecting, configuring, "
             "verifying, upgrading, troubleshooting, or removing an IncidentFlow integration "
-            "(Kubernetes, Slack, Grafana, or Argo CD) when integration and goal are known; "
-            "for a free-text question use guide_me. Provides ordered steps, requirements, "
+            "(Kubernetes, Slack, Grafana, or Argo CD). Pass integration and goal when they "
+            "are known, or a free-text question (e.g. 'how do I connect my cluster?') to "
+            "route it to the matching guide; installation questions use curated guidance "
+            "first. Provides ordered steps, requirements, "
             "verification checks, and doc sources. Read-only: it never accepts, returns, or "
             "stores real secrets — commands are templates and required secrets are listed as "
             "sensitive_inputs to be supplied by the user in the IncidentFlow application."
@@ -334,6 +302,13 @@ _TOOL_SPECS: list[ToolSpec] = [
                         "uninstall",
                     ],
                     "description": "What the user is trying to do.",
+                },
+                "question": {
+                    "type": "string",
+                    "description": (
+                        "Free-text integration question, used when integration or goal "
+                        "is not yet clear."
+                    ),
                 },
                 "method": {
                     "type": "string",
@@ -376,44 +351,7 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "description": "full returns more documentation sources.",
                 },
             },
-            "required": ["integration", "goal"],
-        },
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="guide_me",
-        title="Guide Me Through an Integration",
-        description=(
-            "Entry point for a free-text integration question (e.g. 'how do I connect my "
-            "cluster?') when the integration or goal is not yet clear. Routes it to the "
-            "matching integration_guide; installation questions use curated guidance first, "
-            "public documentation search is supplementary. When integration and goal are "
-            "already known, call integration_guide directly."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "question": {
-                    "type": "string",
-                    "description": "Integration question in natural language.",
-                },
-                "context": {
-                    "type": "object",
-                    "description": (
-                        "Optional non-secret context such as cluster_identifier. For Kubernetes "
-                        "verification after a user says done, also set helm_install_completed=true."
-                    ),
-                    "additionalProperties": {"type": ["string", "number", "boolean", "null"]},
-                },
-                "response_mode": {
-                    "type": "string",
-                    "enum": ["compact", "full"],
-                    "default": "compact",
-                },
-            },
-            "required": ["question"],
-            "additionalProperties": False,
+            "required": [],
         },
         annotations=_read_only_annotations(),
         structured_output=True,
@@ -846,158 +784,29 @@ _TOOL_SPECS: list[ToolSpec] = [
         structured_output=True,
     ),
     ToolSpec(
-        name="slack_alert_thread_get",
-        title="Read Slack Alert Thread",
-        description=(
-            "Raw, parsed contents of one Slack alert thread by channel_id and "
-            "message_ts/thread_ts: engineer replies, commands, links, hypotheses, decisions, "
-            "and possible resolution signals. Use when you need the individual messages; "
-            "for a condensed SRE summary of the same thread use incident_thread_summary. "
-            f"{_SLACK_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "channel_id": {
-                    "type": "string",
-                    "description": "Slack channel ID containing the alert message.",
-                },
-                "message_ts": {
-                    "type": "string",
-                    "description": "Slack root message timestamp or thread_ts.",
-                },
-                "include_root": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Include parsed root alert details in the response.",
-                },
-                "include_raw": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Include unfiltered raw Slack message text in the root alert. "
-                        "Default false returns a compact response: IPs are redacted and "
-                        "commands are extracted into extracted_commands instead."
-                    ),
-                },
-                "max_replies": {
-                    "type": "integer",
-                    "default": 50,
-                    "minimum": 0,
-                    "maximum": 200,
-                    "description": "Maximum Slack thread replies to fetch.",
-                },
-                "workspace_id": {
-                    "type": "string",
-                    "description": (
-                        "Workspace scope for platform Slack mode. Optional when "
-                        "INCIDENTFLOW_WORKSPACE_ID is configured."
-                    ),
-                },
-            },
-            "required": ["channel_id", "message_ts"],
-        },
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="incident_thread_summary",
-        title="Summarize Incident Thread",
-        description=(
-            "Condensed SRE summary of the Slack thread for an alert: what people observed, "
-            "tried, and decided. Use for a quick human-context overview; for the individual "
-            "parsed messages use slack_alert_thread_get. Suggested commands are reported, "
-            f"never executed. {_SLACK_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "channel_id": {
-                    "type": "string",
-                    "description": "Slack channel ID containing the thread.",
-                },
-                "thread_ts": {
-                    "type": "string",
-                    "description": "Slack thread timestamp.",
-                },
-                "alert_context": {
-                    **_alert_context_schema(),
-                    "description": (
-                        "Optional alert or incident context to shape the summary "
-                        "title/root-cause hints."
-                    ),
-                },
-                "workspace_id": {
-                    "type": "string",
-                    "description": (
-                        "Workspace scope for platform Slack mode. Optional when "
-                        "INCIDENTFLOW_WORKSPACE_ID is configured."
-                    ),
-                },
-            },
-            "required": ["channel_id", "thread_ts"],
-        },
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
         name="k8s_connection_health",
         title="Check Kubernetes Connection",
         description=(
             "Checks whether the IncidentFlow Kubernetes Agent is online, the cluster is "
-            "reachable, and core read-only permissions work. "
+            "reachable, and core read-only permissions work. Set include_agent_status for "
+            "the agent registry record (version, heartbeat) without dispatching a command, "
+            "and include_rbac for the full list of allowed inspection permissions. "
             f"{_K8S_READ_ONLY_JUSTIFICATION}"
         ),
-        input_schema=_k8s_schema(),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_cluster_overview",
-        title="Inspect Kubernetes Cluster Health",
-        description=(
-            "Returns a read-only SRE overview of the cluster: pod health, unhealthy pods, "
-            "deployment counts, warning events, and top restarts. Includes an automatic "
-            "health assessment with findings and recommendations — Healthy, Degraded, or "
-            f"Unknown. {_K8S_READ_ONLY_JUSTIFICATION}"
+        input_schema=_k8s_schema(
+            {
+                "include_agent_status": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Add the agent registry status under agent.",
+                },
+                "include_rbac": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Add the read-only permission check under rbac.",
+                },
+            }
         ),
-        input_schema=_k8s_schema(),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_namespace_overview",
-        title="Inspect Kubernetes Namespace",
-        description=(
-            "Returns a read-only SRE overview scoped to one allowed Kubernetes namespace, "
-            "including Pods, Events, Deployments, Services, health signals, and restarts. "
-            f"{_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema({"namespace": {"type": "string"}}, required=["namespace"]),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_rbac_check",
-        title="Check Kubernetes Read-Only Permissions",
-        description=(
-            "Checks the read-only Kubernetes permissions available through the IncidentFlow "
-            "Kubernetes Agent and returns allowed inspection capabilities. "
-            f"{_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_agent_status",
-        title="Check Kubernetes Agent Status",
-        description=(
-            "Returns Kubernetes agent registry status, version, heartbeat, and selected "
-            "cluster identity without dispatching a Kubernetes command or modifying "
-            f"cluster resources. {_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(),
         annotations=_read_only_annotations(),
         structured_output=True,
     ),
@@ -1019,11 +828,19 @@ _TOOL_SPECS: list[ToolSpec] = [
             "Returns health and readiness status for running workload pods in a Kubernetes "
             "namespace — name, phase, container readiness, restart count, and age. "
             "Use during incident triage to check whether pods are Running, Pending, or "
-            f"CrashLooping. {_K8S_READ_ONLY_JUSTIFICATION}"
+            "CrashLooping. Set only_unhealthy=true to return only pods that are not running, "
+            "not ready, crash looping, pending, failed, or restarting often, each with its "
+            "likely cause and recommended next action; namespace is optional then. "
+            f"{_K8S_READ_ONLY_JUSTIFICATION}"
         ),
         input_schema=_k8s_schema(
             {
                 "namespace": {"type": "string"},
+                "only_unhealthy": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Return only unhealthy pods with a diagnosis for each.",
+                },
                 "consistency": {
                     "type": "string",
                     "enum": ["cached", "fresh"],
@@ -1059,50 +876,6 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "description": "Maximum number of pods to return. Defaults to 50.",
                 },
             }
-        ),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_get_pod",
-        title="Inspect Pod Status",
-        description=(
-            "Quick status of one known pod: phase, container readiness, restart count, and "
-            "node. No events, logs, or diagnosis. For why a pod is unhealthy use "
-            "k8s_describe_pod; for describe + logs + events + rollout in one call use "
-            "k8s_debug_pod; for a whole Deployment use k8s_analyze_workload. "
-            f"{_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(
-            {
-                "namespace": {"type": "string"},
-                "pod": {"type": "string"},
-                "detail_level": {
-                    "type": "string",
-                    "enum": ["summary", "standard", "debug"],
-                    "default": "summary",
-                    "description": (
-                        "summary=health basics only; standard=with events for this pod; "
-                        "debug=standard plus raw agent response structure"
-                    ),
-                },
-                "include_labels": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": "Include Kubernetes labels in the response.",
-                },
-                "include_images": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Include container image name:tag in the response.",
-                },
-                "include_node": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": "Include the node name the pod is scheduled on.",
-                },
-            },
-            required=["namespace", "pod"],
         ),
         annotations=_read_only_annotations(),
         structured_output=True,
@@ -1241,191 +1014,6 @@ _TOOL_SPECS: list[ToolSpec] = [
         structured_output=True,
     ),
     ToolSpec(
-        name="k8s_get_rollout_status",
-        title="Check Deployment Rollout",
-        description=(
-            "Reads Deployment rollout status through an online IncidentFlow Kubernetes "
-            "Agent and returns readiness, availability, and rollout progress. "
-            f"{_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(
-            {
-                "namespace": {"type": "string"},
-                "deployment": {
-                    "type": "string",
-                    "description": "Deployment name. Use 'workload' as an alias if preferred.",
-                },
-                "workload": {
-                    "type": "string",
-                    "description": "Alias for 'deployment'. Provide one or the other, not both.",
-                },
-            },
-            required=["namespace"],
-        ),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_show_unhealthy_pods",
-        title="Find Unhealthy Kubernetes Pods",
-        description=(
-            "Finds Kubernetes Pods that are not running, not ready, crash looping, "
-            "pending, failed, or have high restart counts. Returns each unhealthy pod "
-            "with its reason, restart count, age, likely cause, and recommended next "
-            "action. Use as the first step in namespace-level triage. "
-            f"{_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(
-            {
-                "namespace": {"type": "string"},
-                "include_memory_context": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Attach semantic memory/runbook context. Off by default for this "
-                        "status/list tool to keep routine output focused."
-                    ),
-                },
-            }
-        ),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_analyze_workload",
-        title="Analyze Kubernetes Workload",
-        description=(
-            "Workload-level analysis of one Deployment: rollout state, its Pods, unhealthy "
-            "status, and redacted recent logs. Use when the "
-            "problem is a service or rollout rather than a single pod; for one pod use "
-            f"k8s_describe_pod or k8s_debug_pod. {_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(
-            {
-                "namespace": {"type": "string"},
-                "workload": {
-                    "type": "string",
-                    "description": (
-                        "Deployment or Pod name to inspect, for example checkout-api or "
-                        "checkout-api-7f9c6d7d8b-abcde. Do not include kind/ prefixes."
-                    ),
-                },
-                "tail_lines": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000},
-                "include_memory_context": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": (
-                        "Attach relevant runbook/RCA/postmortem context when the workload "
-                        "looks unhealthy. Enabled by default for investigation workflows."
-                    ),
-                },
-                "include_raw_logs": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Include compact raw log lines under data.raw_logs. Off by default; "
-                        "the tool normally returns log_analysis only."
-                    ),
-                },
-                "exclude_loggers": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": (
-                        "Additional logger or substring patterns to classify as internal_debug "
-                        "and hide from top application patterns, for example httpcore.*."
-                    ),
-                },
-            },
-            required=["namespace", "workload"],
-        ),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_describe_pod",
-        title="Describe Pod",
-        description=(
-            "Structured diagnosis of why one pod is unhealthy, without logs. Sections: "
-            "pod identity (name, namespace, workload, node, age), status (phase, ready, "
-            "restart count), containers (per-container readiness and image), relevant "
-            "events (warnings first), and automatic diagnosis of CrashLoopBackOff, "
-            "ImagePullBackOff, readiness/liveness failures, OOMKilled, FailedScheduling, "
-            "and high restarts. "
-            "Prefer this over k8s_get_pod when investigating a pod; use k8s_debug_pod when "
-            "logs and owner rollout status are also needed. "
-            f"{_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(
-            {
-                "namespace": {"type": "string"},
-                "pod": {"type": "string"},
-                "include_details": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Include lower-level pod details such as node, pod IP, probes, "
-                        "and resource requests/limits. Off by default for compact output."
-                    ),
-                },
-                "include_memory_context": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Attach relevant runbook/RCA/postmortem context when current "
-                        "pod issues are detected. Off by default for compact inspect calls."
-                    ),
-                },
-            },
-            required=["namespace", "pod"],
-        ),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="k8s_debug_pod",
-        title="Debug Pod",
-        description=(
-            "Heaviest single-pod check: combines k8s_describe_pod, recent logs, relevant "
-            "events, and the owner Deployment rollout status into one report with findings "
-            "and recommendations (like kubectl describe + logs + events + rollout status). "
-            "Use when describe alone does not explain the problem; for a quick status use "
-            "k8s_get_pod. "
-            f"{_K8S_READ_ONLY_JUSTIFICATION}"
-        ),
-        input_schema=_k8s_schema(
-            {
-                "namespace": {"type": "string"},
-                "pod": {"type": "string"},
-                "tail_lines": {
-                    "type": "integer",
-                    "default": 100,
-                    "minimum": 1,
-                    "maximum": 500,
-                    "description": "Log lines to fetch for diagnosis.",
-                },
-                "include_memory_context": {
-                    "type": "boolean",
-                    "default": True,
-                    "description": (
-                        "Attach relevant runbook/RCA/postmortem context when current "
-                        "pod issues are detected. Enabled by default for debug workflows."
-                    ),
-                },
-                "include_evidence_details": {
-                    "type": "boolean",
-                    "default": False,
-                    "description": (
-                        "Include the full describe, log, event, and rollout evidence instead "
-                        "of counts only."
-                    ),
-                },
-            },
-            required=["namespace", "pod"],
-        ),
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
         name="grafana_connection_health",
         title="Check Grafana Connection",
         description=(
@@ -1489,7 +1077,9 @@ _TOOL_SPECS: list[ToolSpec] = [
             "Use this when you already have an allow-listed Grafana dashboard uid and need "
             "its dashboard metadata, panels, and datasource references. Defaults to "
             "response_mode=compact to keep panel payloads bounded. Use it to find the "
-            "panel id for grafana_get_panel_view. Read-only; the dashboard must be "
+            "panel id for grafana_get_panel_view. Set include_queries=true to also get "
+            "the PromQL expression of each panel (panel title, refId, datasource uid) "
+            "before deciding which metrics to query. Read-only; the dashboard must be "
             "approved for the workspace in platform-api."
         ),
         input_schema={
@@ -1513,34 +1103,11 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "maximum": 100,
                     "description": "Maximum panels returned in compact mode.",
                 },
-            },
-            "required": ["dashboard_uid"],
-        },
-        annotations={
-            "readOnlyHint": True,
-            "destructiveHint": False,
-            "idempotentHint": True,
-            "openWorldHint": False,
-        },
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="grafana_extract_panel_queries",
-        title="Extract Grafana Panel Queries",
-        description=(
-            "Use this when you need the Prometheus/PromQL expressions embedded in an "
-            "allow-listed Grafana dashboard before deciding which metrics to query. "
-            "Returns panel title, refId, datasource uid, and expression; skips unsupported "
-            "or non-Prometheus targets."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "dashboard_uid": {
-                    "type": "string",
-                    "description": "Grafana dashboard UID, URL slug, or exact allow-listed title.",
+                "include_queries": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "Add the PromQL expressions of the panels as panel_queries.",
                 },
-                "workspace_id": {"type": "string", "description": "Optional workspace scope."},
             },
             "required": ["dashboard_uid"],
         },
@@ -1556,10 +1123,11 @@ _TOOL_SPECS: list[ToolSpec] = [
         name="grafana_metrics_query",
         title="Query Grafana Metrics",
         description=(
-            "Use this when you need a point-in-time PromQL result from an approved Grafana "
-            "datasource. Runs an instant query through platform-api, where PromQL guardrails, "
-            "workspace policy, and label sanitization are enforced server-side. Defaults to "
-            "response_mode=compact with bounded series and samples."
+            "Runs a PromQL query against an approved Grafana datasource. Without start, end "
+            "and step it is an instant (point-in-time) query; with all three it returns a "
+            "time series over that bounded window. Runs through platform-api, where PromQL "
+            "guardrails, query limits, workspace policy, and label sanitization are enforced "
+            "server-side. Defaults to response_mode=compact with bounded series and samples."
         ),
         input_schema={
             "type": "object",
@@ -1569,6 +1137,18 @@ _TOOL_SPECS: list[ToolSpec] = [
                 "time": {
                     "type": "string",
                     "description": "Optional evaluation time (RFC3339 or unix seconds).",
+                },
+                "start": {
+                    "type": "string",
+                    "description": "Range start (RFC3339, unix seconds, or now-1h). Range only.",
+                },
+                "end": {
+                    "type": "string",
+                    "description": "Range end (RFC3339, unix seconds, or now). Range only.",
+                },
+                "step": {
+                    "type": "string",
+                    "description": "Range resolution step, for example 30s or 1m. Range only.",
                 },
                 "workspace_id": {"type": "string", "description": "Optional workspace scope."},
                 "response_mode": {
@@ -1593,55 +1173,6 @@ _TOOL_SPECS: list[ToolSpec] = [
                 },
             },
             "required": ["datasource_uid", "query"],
-        },
-        annotations={
-            "readOnlyHint": True,
-            "destructiveHint": False,
-            "idempotentHint": True,
-            "openWorldHint": False,
-        },
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="grafana_metrics_query_range",
-        title="Query Grafana Metrics Range",
-        description=(
-            "Use this when you need a PromQL time series over a bounded window from an "
-            "approved Grafana datasource. Runs a range query through platform-api with "
-            "server-side query limits, workspace policy, and label sanitization. Defaults "
-            "to response_mode=compact with bounded series and samples."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "datasource_uid": {"type": "string", "description": "Grafana datasource uid."},
-                "query": {"type": "string", "description": "PromQL expression."},
-                "start": {"type": "string", "description": "Range start (RFC3339/unix/now-6h)."},
-                "end": {"type": "string", "description": "Range end (RFC3339/unix/now)."},
-                "step": {"type": "string", "description": "Step, e.g. '30s' or seconds."},
-                "workspace_id": {"type": "string", "description": "Optional workspace scope."},
-                "response_mode": {
-                    "type": "string",
-                    "enum": ["compact", "full"],
-                    "default": "compact",
-                    "description": "compact trims series/samples; full returns API payload.",
-                },
-                "max_series": {
-                    "type": "integer",
-                    "default": 20,
-                    "minimum": 1,
-                    "maximum": 100,
-                    "description": "Maximum metric series in compact mode.",
-                },
-                "max_points": {
-                    "type": "integer",
-                    "default": 120,
-                    "minimum": 1,
-                    "maximum": 1000,
-                    "description": "Maximum samples per series in compact mode.",
-                },
-            },
-            "required": ["datasource_uid", "query", "start", "end", "step"],
         },
         annotations={
             "readOnlyHint": True,
@@ -1859,8 +1390,11 @@ _TOOL_SPECS: list[ToolSpec] = [
         description=(
             "Returns normalized read-only Argo CD application details, including project, "
             "destination, sources, health, sync, recent history, and last operation summary. "
-            "Defaults to response_mode=compact so long histories and operation resource "
-            "results stay safe for chat context; use response_mode=full for raw diagnostics."
+            'Add include=["sync_history"] for the deployment history with revision, time, '
+            'source and initiator, and include=["last_operation"] for the latest operation '
+            "with per-status resource counts and the resources that did not sync. Defaults to "
+            "response_mode=compact so long histories and operation resource results stay safe "
+            "for chat context; use response_mode=full for raw diagnostics."
         ),
         input_schema={
             "type": "object",
@@ -1879,6 +1413,25 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "minimum": 1,
                     "maximum": 20,
                     "description": "Maximum history entries in compact mode.",
+                },
+                "include": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["sync_history", "last_operation"]},
+                    "description": "Extra sections to add to the application details.",
+                },
+                "sync_history_limit": {
+                    "type": "integer",
+                    "default": 20,
+                    "minimum": 1,
+                    "maximum": 100,
+                    "description": "Maximum entries in sync_history.",
+                },
+                "resource_limit": {
+                    "type": "integer",
+                    "default": 10,
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Compact last_operation: maximum problem resources returned.",
                 },
             },
             "required": ["name"],
@@ -1911,56 +1464,6 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "enum": ["compact", "full"],
                     "default": "compact",
                     "description": "compact trims large resource trees; full returns API payload.",
-                },
-            },
-            "required": ["name"],
-        },
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="argocd_get_sync_history",
-        title="Get Argo CD Sync History",
-        description=(
-            "Returns recent Argo CD deployment/sync history for one application, including "
-            "revision, deployment time, source summary, and initiator metadata."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Argo CD application name."},
-                "integration_id": {"type": "string", "description": "Optional integration id."},
-                "limit": {"type": "integer", "default": 20, "minimum": 1, "maximum": 100},
-            },
-            "required": ["name"],
-        },
-        annotations=_read_only_annotations(),
-        structured_output=True,
-    ),
-    ToolSpec(
-        name="argocd_get_last_operation",
-        title="Get Argo CD Last Operation",
-        description=(
-            "Returns the latest Argo CD operation state for one application. Default "
-            "response_mode=compact returns phase, timing, message, sync revision, "
-            "per-status resource counts, and up to resource_limit resources that did not "
-            "sync; response_mode=full returns every resource result."
-        ),
-        input_schema={
-            "type": "object",
-            "properties": {
-                "name": {"type": "string", "description": "Argo CD application name."},
-                "integration_id": {"type": "string", "description": "Optional integration id."},
-                "response_mode": {
-                    "type": "string",
-                    "enum": ["compact", "full"],
-                    "default": "compact",
-                },
-                "resource_limit": {
-                    "type": "integer",
-                    "minimum": 1,
-                    "maximum": 200,
-                    "default": 10,
                 },
             },
             "required": ["name"],
@@ -2016,6 +1519,205 @@ _TOOL_SPECS: list[ToolSpec] = [
                 },
             },
             "required": ["name"],
+        },
+        annotations=_read_only_annotations(),
+        structured_output=True,
+    ),
+    ToolSpec(
+        name="incidentflow_status",
+        title="Show IncidentFlow Status",
+        description=(
+            "Returns the MCP server build (version, release tag, commit, image provenance, "
+            "environment, registered tool counts) and the authenticated user, active "
+            "workspace, role, and connected integrations. Use it to verify which build is "
+            "serving tools and which workspace the session uses. "
+            f"{_READ_ONLY_LOCAL_JUSTIFICATION}"
+        ),
+        input_schema={"type": "object", "properties": {}, "required": []},
+        annotations=_read_only_annotations(),
+        structured_output=True,
+    ),
+    ToolSpec(
+        name="k8s_overview",
+        title="Inspect Kubernetes Health",
+        description=(
+            "Read-only SRE overview of the cluster, or of one allowed namespace when "
+            "namespace is set: pod health, unhealthy pods, deployments, services, warning "
+            "events, and top restarts, with an automatic Healthy, Degraded, or Unknown "
+            f"assessment, findings and recommendations. {_K8S_READ_ONLY_JUSTIFICATION}"
+        ),
+        input_schema=_k8s_schema({"namespace": {"type": "string"}}),
+        annotations=_read_only_annotations(),
+        structured_output=True,
+    ),
+    ToolSpec(
+        name="k8s_inspect_pod",
+        title="Inspect Pod",
+        description=(
+            "Inspects one known pod at the chosen depth. detail=status: phase, container "
+            "readiness, restart count and node only. detail=describe (default): structured "
+            "diagnosis with containers, relevant events and automatic detection of "
+            "CrashLoopBackOff, ImagePullBackOff, probe failures, OOMKilled, FailedScheduling "
+            "and high restarts, without logs. detail=debug: describe plus recent logs and "
+            "the owner Deployment rollout, with findings and recommendations. For a whole "
+            f"Deployment use k8s_workload. {_K8S_READ_ONLY_JUSTIFICATION}"
+        ),
+        input_schema=_k8s_schema(
+            {
+                "namespace": {"type": "string"},
+                "pod": {"type": "string"},
+                "detail": {
+                    "type": "string",
+                    "enum": ["status", "describe", "debug"],
+                    "default": "describe",
+                    "description": "Depth of the inspection.",
+                },
+                "include_details": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "status: include this pod's events. describe: include node, pod IP, "
+                        "probes and resources. debug: include the full evidence instead of "
+                        "counts."
+                    ),
+                },
+                "tail_lines": {
+                    "type": "integer",
+                    "default": 100,
+                    "minimum": 1,
+                    "maximum": 500,
+                    "description": "debug only: log lines to fetch for diagnosis.",
+                },
+                "include_memory_context": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "describe and debug: attach relevant runbook/RCA/postmortem context "
+                        "when current pod issues are detected."
+                    ),
+                },
+            },
+            required=["namespace", "pod"],
+        ),
+        annotations=_read_only_annotations(),
+        structured_output=True,
+    ),
+    ToolSpec(
+        name="k8s_workload",
+        title="Inspect Kubernetes Workload",
+        description=(
+            "Inspects one Deployment. detail=rollout: readiness, availability and rollout "
+            "progress only. detail=analyze (default): rollout state, its Pods, unhealthy "
+            "status and redacted recent logs. Use when the problem is a service or rollout "
+            f"rather than a single pod; for one pod use k8s_inspect_pod. "
+            f"{_K8S_READ_ONLY_JUSTIFICATION}"
+        ),
+        input_schema=_k8s_schema(
+            {
+                "namespace": {"type": "string"},
+                "workload": {
+                    "type": "string",
+                    "description": (
+                        "Deployment or Pod name to inspect, for example checkout-api or "
+                        "checkout-api-7f9c6d7d8b-abcde. Do not include kind/ prefixes."
+                    ),
+                },
+                "detail": {
+                    "type": "string",
+                    "enum": ["rollout", "analyze"],
+                    "default": "analyze",
+                    "description": "Depth of the inspection.",
+                },
+                "tail_lines": {"type": "integer", "default": 100, "minimum": 1, "maximum": 1000},
+                "include_memory_context": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": (
+                        "analyze: attach relevant runbook/RCA/postmortem context when the "
+                        "workload looks unhealthy."
+                    ),
+                },
+                "include_raw_logs": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "analyze: include compact raw log lines under data.raw_logs.",
+                },
+                "exclude_loggers": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": (
+                        "analyze: logger or substring patterns to classify as internal_debug "
+                        "and hide from top application patterns, for example httpcore.*."
+                    ),
+                },
+            },
+            required=["namespace", "workload"],
+        ),
+        annotations=_read_only_annotations(),
+        structured_output=True,
+    ),
+    ToolSpec(
+        name="slack_alert_thread",
+        title="Read Slack Alert Thread",
+        description=(
+            "Reads the Slack thread of one alert. mode=summary (default): condensed SRE "
+            "summary of what people observed, tried and decided. mode=raw: the individual "
+            "parsed replies, commands, links, hypotheses, decisions and resolution signals. "
+            f"Suggested commands are reported, never executed. {_SLACK_READ_ONLY_JUSTIFICATION}"
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "channel_id": {
+                    "type": "string",
+                    "description": "Slack channel ID containing the alert message.",
+                },
+                "thread_ts": {
+                    "type": "string",
+                    "description": "Slack root message timestamp (thread_ts).",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["summary", "raw"],
+                    "default": "summary",
+                    "description": "summary for an overview, raw for the parsed messages.",
+                },
+                "alert_context": {
+                    **_alert_context_schema(),
+                    "description": (
+                        "summary: optional alert or incident context to shape the "
+                        "title/root-cause hints."
+                    ),
+                },
+                "include_root": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "raw: include parsed root alert details.",
+                },
+                "include_raw": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": (
+                        "raw: include unfiltered root message text. Default false redacts IPs "
+                        "and extracts commands into extracted_commands."
+                    ),
+                },
+                "max_replies": {
+                    "type": "integer",
+                    "default": 50,
+                    "minimum": 0,
+                    "maximum": 200,
+                    "description": "raw: maximum Slack thread replies to fetch.",
+                },
+                "workspace_id": {
+                    "type": "string",
+                    "description": (
+                        "Workspace scope for platform Slack mode. Optional when "
+                        "INCIDENTFLOW_WORKSPACE_ID is configured."
+                    ),
+                },
+            },
+            "required": ["channel_id", "thread_ts"],
         },
         annotations=_read_only_annotations(),
         structured_output=True,
@@ -2217,22 +1919,20 @@ _TOOL_SPECS.extend(
             title="List Logs Sources",
             description=(
                 "Read-only list of configured log sources in the active workspace. "
-                "Call this first, before logs_query or logs_get_context, to get the "
-                "source_id and the source limits (max_lines, max_bytes, "
-                "max_lookback_seconds). Returns no credentials."
+                "Call this first, before logs_query, to get the source_id and the source "
+                "limits (max_lines, max_bytes, max_lookback_seconds). Set include_health=true "
+                "to also check each source's connection. Returns no credentials."
             ),
-            input_schema={"type": "object", "properties": {}, "required": []},
-            annotations=_read_only_annotations(),
-            structured_output=True,
-        ),
-        ToolSpec(
-            name="logs_connection_health",
-            title="Check Logs Connection",
-            description="Read-only health check for one workspace log source.",
             input_schema={
                 "type": "object",
-                "properties": {"source_id": {"type": "string"}},
-                "required": ["source_id"],
+                "properties": {
+                    "include_health": {
+                        "type": "boolean",
+                        "default": False,
+                        "description": "Run a health check for each source and add it as health.",
+                    }
+                },
+                "required": [],
             },
             annotations=_read_only_annotations(),
             structured_output=True,
@@ -2247,7 +1947,8 @@ _TOOL_SPECS.extend(
                 "k8s_get_pod_logs. Results are single-shot with no pagination: when "
                 "truncated is true, truncation.reason says whether the line limit or the "
                 "byte budget was hit, and you should narrow time_range, scope, or "
-                "filters instead of requesting a next page."
+                "filters instead of requesting a next page. To read lines around one "
+                "timestamp, pass around instead of time_range."
             ),
             input_schema={
                 "type": "object",
@@ -2262,6 +1963,11 @@ _TOOL_SPECS.extend(
                         "required": ["start", "end"],
                         "additionalProperties": False,
                     },
+                    "around": {
+                        "type": "string",
+                        "format": "date-time",
+                        "description": "Return bounded lines around this timestamp.",
+                    },
                     "scope": _LOGS_SCOPE_SCHEMA,
                     "filters": _LOGS_FILTER_SCHEMA,
                     "limit": {"type": "integer", "minimum": 1, "maximum": 500, "default": 100},
@@ -2271,26 +1977,7 @@ _TOOL_SPECS.extend(
                         "default": "backward",
                     },
                 },
-                "required": ["source_id", "time_range"],
-            },
-            annotations=_read_only_annotations(),
-            structured_output=True,
-        ),
-        ToolSpec(
-            name="logs_get_context",
-            title="Get Logs Context",
-            description=(
-                "Read-only bounded and redacted log lines around a timestamp for "
-                "a configured workspace source."
-            ),
-            input_schema={
-                "type": "object",
-                "properties": {
-                    "source_id": {"type": "string"},
-                    "timestamp": {"type": "string", "format": "date-time"},
-                    "scope": _LOGS_SCOPE_SCHEMA,
-                },
-                "required": ["source_id", "timestamp"],
+                "required": ["source_id"],
             },
             annotations=_read_only_annotations(),
             structured_output=True,
