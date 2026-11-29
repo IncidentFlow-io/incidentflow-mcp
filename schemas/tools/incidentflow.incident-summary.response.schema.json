@@ -54,7 +54,7 @@
         {
           "oneOf": [
             {
-              "additionalProperties": true,
+              "additionalProperties": false,
               "properties": {
                 "affected_services": {
                   "items": {

@@ -638,6 +638,7 @@
     "data": {
       "anyOf": [
         {
+          "additionalProperties": false,
           "properties": {
             "alerts": {
               "items": {

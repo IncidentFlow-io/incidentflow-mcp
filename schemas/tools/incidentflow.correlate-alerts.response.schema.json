@@ -93,7 +93,7 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
+          "additionalProperties": false,
           "properties": {
             "analysis_window_minutes": {
               "type": "integer"

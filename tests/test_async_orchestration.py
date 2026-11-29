@@ -517,12 +517,13 @@ async def test_resolve_k8s_cluster_no_connected_clusters_is_helpful() -> None:
 async def test_k8s_connection_health_reports_connected_and_permissions() -> None:
     client = FakeK8sHealthClient(
         [
+            {"cluster_id": "cluster_retired", "name": "retired", "connected": False},
             {
                 "cluster_id": "cluster_prod",
                 "name": "incidentflow-prod",
                 "connected": True,
                 "agent_version": "0.1.0",
-            }
+            },
         ],
         {
             ("k8s.list_namespaces", ""): {
@@ -562,12 +563,19 @@ async def test_k8s_connection_health_reports_connected_and_permissions() -> None
     )
 
     payload = await _k8s_connection_health_payload(client=client, bearer_token="token")
+    selected_cluster_id = await _resolve_k8s_cluster_id(client=client, bearer_token="token")
 
     assert payload["status"] == "connected"
+    assert payload["cluster_id"] == selected_cluster_id == "cluster_prod"
     assert payload["healthy"] is True
     assert payload["agent_version"] == "0.1.0"
     assert payload["namespaces"] == ["incidentflow-prod"]
     assert payload["permissions"]["get_logs"] is True
+    offline = await _k8s_connection_health_payload(
+        client=client, bearer_token="token", cluster_id="cluster_retired"
+    )
+    assert offline["status"] == "offline"
+    assert offline["cluster_id"] == "cluster_retired"
 
 
 @pytest.mark.asyncio

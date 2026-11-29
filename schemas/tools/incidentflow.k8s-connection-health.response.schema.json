@@ -54,8 +54,8 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
-          "description": "`k8s_connection_health` \u2014 owned wrapper; permissive on the variable\nlatency/permission surface so a live probe never fails validation.",
+          "additionalProperties": false,
+          "description": "Owned health fields, with optional diagnostics and integration context.",
           "properties": {
             "agent": {
               "anyOf": [
@@ -202,6 +202,18 @@
               "anyOf": [
                 {
                   "type": "number"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "meta": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
                 },
                 {
                   "type": "null"

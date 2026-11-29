@@ -5,7 +5,7 @@ Every operational (and meta) MCP tool maps to exactly one entry in
 these models via ``model_json_schema(mode="serialization")`` (see
 ``tools/contracts.py``), so there is no hand-maintained JSON-Schema drift.
 
-Strictness policy:
+Strictness policy for the top-level data object (or each response variant):
 - **strict** (``extra="forbid"`` → ``additionalProperties: false``): payloads we
   fully own and whose fields are stable.
 - **permissive** (``extra="allow"`` → ``additionalProperties: true``): payloads
@@ -21,6 +21,7 @@ a single Pydantic model cannot express cleanly.
 from __future__ import annotations
 
 from datetime import datetime
+from functools import lru_cache
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, RootModel
@@ -171,10 +172,9 @@ class K8sRbacCheckData(BaseModel):
 
 
 class K8sConnectionHealthData(BaseModel):
-    """`k8s_connection_health` — owned wrapper; permissive on the variable
-    latency/permission surface so a live probe never fails validation."""
+    """Owned health fields, with optional diagnostics and integration context."""
 
-    model_config = _PERMISSIVE
+    model_config = _STRICT
     status: K8sStatus
     healthy: bool
     checked_at: datetime
@@ -182,6 +182,7 @@ class K8sConnectionHealthData(BaseModel):
     latency_ms: float | None = None
     latency_interpretation: str | None = None
     latency_breakdown: dict[str, Any] | None = None
+    meta: dict[str, Any] | None = None
     namespaces_visible: int | None = None
     namespaces: list[str] = Field(default_factory=list)
     permissions: dict[str, bool | None] = Field(default_factory=dict)
@@ -340,12 +341,12 @@ class KnowledgeUpsertData(BaseModel):
 # Incident / Slack (reuse existing models; add ad-hoc memory_context)
 # ---------------------------------------------------------------------------
 class IncidentSummaryData(IncidentSummaryOutput):
-    model_config = _PERMISSIVE
+    model_config = _STRICT
     memory_context: dict[str, Any] | None = None
 
 
 class CorrelateAlertsData(CorrelateAlertsOutput):
-    model_config = _PERMISSIVE
+    model_config = _STRICT
     memory_context: dict[str, Any] | None = None
 
 
@@ -557,25 +558,31 @@ TOOL_OUTPUT_MODELS: dict[str, type[BaseModel] | dict[str, Any]] = {
 }
 
 
+@lru_cache(maxsize=128)
 def schema_mode_for(tool_name: str) -> Literal["strict", "permissive"]:
     """Return whether a tool's data schema forbids unknown fields."""
 
     entry = TOOL_OUTPUT_MODELS.get(tool_name)
     if entry is None:
         return "permissive"
-    if isinstance(entry, dict):
-        # raw oneOf schema: strict only if every branch forbids additions
-        branches = entry.get("oneOf") or [entry]
-        return (
-            "strict"
-            if all(b.get("additionalProperties") is False for b in branches)
-            else "permissive"
-        )
-    extra = entry.model_config.get("extra")
-    return "strict" if extra == "forbid" else "permissive"
+    if isinstance(entry, type) and not issubclass(entry, RootModel):
+        return "strict" if entry.model_config.get("extra") == "forbid" else "permissive"
+
+    schema = entry if isinstance(entry, dict) else entry.model_json_schema(mode="serialization")
+    definitions = schema.get("$defs", {})
+    branches = schema.get("oneOf") or schema.get("anyOf") or [schema]
+    for branch in branches:
+        ref = branch.get("$ref", "")
+        if ref.startswith("#/$defs/"):
+            branch = definitions.get(ref.removeprefix("#/$defs/"), {})
+        if branch.get("additionalProperties") is not False:
+            return "permissive"
+    return "strict"
 
 
 class LogsSourcesOutput(BaseModel):
+    model_config = _STRICT
+
     sources: list[dict[str, Any]]
 
 
@@ -594,6 +601,8 @@ class LogsTruncation(BaseModel):
 
 
 class LogsQueryOutput(BaseModel):
+    model_config = _STRICT
+
     entries: list[dict[str, Any]]
     truncated: bool
     truncation: LogsTruncation | None = None

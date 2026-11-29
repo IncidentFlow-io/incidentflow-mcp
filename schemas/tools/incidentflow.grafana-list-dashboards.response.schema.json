@@ -61,6 +61,7 @@
     "data": {
       "anyOf": [
         {
+          "additionalProperties": false,
           "properties": {
             "dashboards": {
               "items": {
