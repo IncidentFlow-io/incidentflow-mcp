@@ -9,12 +9,9 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable
-from typing import TypeVar
-
-T = TypeVar("T")
 
 
-async def resolve(value: Awaitable[T] | T) -> T:
+async def resolve[T](value: Awaitable[T] | T) -> T:
     if inspect.isawaitable(value):
         return await value
     return value
