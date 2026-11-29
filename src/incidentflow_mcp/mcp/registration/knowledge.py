@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
+import httpx
 from pydantic import Field
 
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
@@ -261,10 +262,9 @@ def register_knowledge_tools(
                 tags=tags,
                 dry_run=dry_run,
             )
-        except (MemoryAPIError, ValueError) as exc:
-            return structured_tool_exception(
-                exc,
-                code=ErrorCode.INVALID_ARGUMENT
-                if isinstance(exc, ValueError)
-                else ErrorCode.UPSTREAM_ERROR,
-            )
+        except (httpx.HTTPError, ValueError) as exc:
+            # Conflict, validation, permission, rate limit, timeout and transient
+            # upstream failures keep distinct codes (see errors.map_exception).
+            return structured_tool_exception(exc)
+        except MemoryAPIError as exc:
+            return structured_tool_exception(exc, code=ErrorCode.UPSTREAM_ERROR)

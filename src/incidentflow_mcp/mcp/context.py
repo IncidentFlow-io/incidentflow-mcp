@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,7 +31,7 @@ class ToolRegistrationContext:
 
     def metadata(self, tool_name: str) -> dict[str, Any]:
         spec = self.specs[tool_name]
-        metadata = {
+        metadata: dict[str, Any] = {
             "name": spec.name,
             "title": spec.title,
             "description": build_tool_description(
@@ -57,7 +58,7 @@ class ToolRegistrationContext:
         self,
         tool_name: str,
     ) -> ResolvedIntegrationContext | str | None:
-        auth_context = get_current_auth_context() or {}
+        auth_context: Mapping[str, object] = get_current_auth_context() or {}
         workspace_id = str(auth_context.get("workspace_id") or "").strip()
         if not workspace_id:
             return _entitlement_error("ENTITLEMENTS_UNAVAILABLE", "Workspace context is required")

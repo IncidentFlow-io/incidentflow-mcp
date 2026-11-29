@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from typing import Any, cast
 
 try:
     from redis.asyncio import Redis, from_url
@@ -15,6 +16,7 @@ except ImportError:  # pragma: no cover - exercised in dependency-missing envs
     RedisError = Exception  # type: ignore[assignment,misc]
 
 from incidentflow_mcp.rate_limit.metrics import mcp_rate_limit_backend_errors_total
+from incidentflow_mcp.redis_typing import resolve
 
 logger = logging.getLogger(__name__)
 
@@ -125,15 +127,20 @@ class RedisRateLimitStore:
 
         key = self._key("bucket", scope, identity_key)
         try:
-            allowed, remaining, reset_after_ms = await self._client.eval(  # type: ignore[assignment]
-                _TOKEN_BUCKET_LUA,
-                1,
-                key,
-                now_ms,
-                limit_per_min,
-                refill_per_sec,
-                cost,
-                ttl_ms,
+            reply = cast(
+                list[Any],
+                await resolve(
+                    self._client.eval(
+                        _TOKEN_BUCKET_LUA,
+                        1,
+                        key,
+                        now_ms,
+                        limit_per_min,
+                        refill_per_sec,
+                        cost,
+                        ttl_ms,
+                    )
+                ),
             )
         except RedisError as exc:
             self._on_backend_error("take_token", exc)
@@ -144,6 +151,7 @@ class RedisRateLimitStore:
                 reset_after_ms=0,
             )
 
+        allowed, remaining, reset_after_ms = reply
         return TokenBucketResult(
             allowed=bool(int(allowed)),
             limit=limit_per_min,
@@ -161,14 +169,19 @@ class RedisRateLimitStore:
     ) -> bool:
         key = self._key("concurrency", scope, identity_key)
         try:
-            acquired, _ = await self._client.eval(  # type: ignore[assignment]
-                _ACQUIRE_CONCURRENCY_LUA,
-                1,
-                key,
-                limit,
-                ttl_ms,
+            acquired_result = cast(
+                list[Any],
+                await resolve(
+                    self._client.eval(
+                        _ACQUIRE_CONCURRENCY_LUA,
+                        1,
+                        key,
+                        limit,
+                        ttl_ms,
+                    )
+                ),
             )
-            return bool(int(acquired))
+            return bool(int(acquired_result[0]))
         except RedisError as exc:
             self._on_backend_error("acquire_concurrency", exc)
             return True
@@ -176,7 +189,7 @@ class RedisRateLimitStore:
     async def release_concurrency(self, *, scope: str, identity_key: str) -> None:
         key = self._key("concurrency", scope, identity_key)
         try:
-            await self._client.eval(_RELEASE_CONCURRENCY_LUA, 1, key)
+            await resolve(self._client.eval(_RELEASE_CONCURRENCY_LUA, 1, key))
         except RedisError as exc:
             self._on_backend_error("release_concurrency", exc)
 

@@ -106,7 +106,7 @@ class GuideStep(BaseModel):
     sensitive_inputs: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def assign_stable_id(self) -> "GuideStep":
+    def assign_stable_id(self) -> GuideStep:
         if not self.id:
             self.id = re.sub(r"[^a-z0-9]+", "_", self.title.lower()).strip("_")
         return self

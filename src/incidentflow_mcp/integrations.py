@@ -215,7 +215,8 @@ class IntegrationStatusService:
 
     def _current_bearer_token(self) -> str:
         context = get_current_auth_context()
-        return str((context or {}).get("bearer_token") or "").strip()
+        token = context.get("bearer_token") if context else None
+        return str(token or "").strip()
 
     async def _kubernetes_status(self) -> IntegrationStatus:
         bearer_token = self._current_bearer_token()

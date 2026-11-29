@@ -1363,7 +1363,8 @@ def _compact_log_payload(
     highlighted = [
         line for line in selected if any(pattern in line.lower() for pattern in important_patterns)
     ]
-    compact_data = dict(payload.get("data") if isinstance(payload.get("data"), dict) else {})
+    raw_data = payload.get("data")
+    compact_data = dict(raw_data) if isinstance(raw_data, dict) else {}
     compact_data.pop("logs", None)
     compact_data.pop("log", None)
     compact_data.pop("text", None)

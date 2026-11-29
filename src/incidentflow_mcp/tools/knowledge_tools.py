@@ -124,8 +124,10 @@ async def _upsert_doc(
             "point_id": result.get("point_id"),
             "text_hash": result.get("text_hash"),
         }
-    except httpx.HTTPStatusError as exc:
-        raise MemoryAPIError(f"{doc_type} upsert failed: HTTP {exc.response.status_code}") from exc
+    except (httpx.HTTPError, ValueError):
+        # Keep the transport error intact: the tool layer maps its HTTP status
+        # (400/403/409/422/429/5xx), timeout or connect failure to a distinct code.
+        raise
     except Exception as exc:
         raise MemoryAPIError(f"{doc_type} upsert error: {exc}") from exc
 

@@ -209,7 +209,33 @@ def test_openai_oauth_write_challenge_is_a_tool_error(monkeypatch) -> None:
     result = payload["result"]
     assert result["isError"] is True
     assert result["_meta"]["mcp/www_authenticate"] == [generic.headers["WWW-Authenticate"]]
+    message = result["content"][0]["text"]
+    assert "mcp:tools:write" in message
+    assert "dry_run=true" in message
+    assert "Re-authorize" in message
+    assert "grants mcp:tools:run" in message
+    assert generic.json()["detail"] == message
     assert 'scope="mcp:read mcp:tools:run mcp:tools:write"' in generic.headers["WWW-Authenticate"]
+    upsert.assert_not_awaited()
+
+
+def test_dry_run_preview_needs_the_same_write_scope(monkeypatch) -> None:
+    client, token = _client(monkeypatch, [SCOPE_TOOLS_RUN])
+    upsert = AsyncMock()
+    monkeypatch.setattr("incidentflow_mcp.mcp.registration.knowledge.knowledge_upsert", upsert)
+    body = _call("knowledge_upsert")
+    body["params"]["arguments"] = {
+        "document_type": "knowledge",
+        "title": "Preview",
+        "text": "Preview only.",
+        "dry_run": True,
+    }
+    with client:
+        response = _post(client, token, body)
+
+    assert response.status_code == 403
+    assert response.json()["required_scope"].split()[-1] == SCOPE_TOOLS_WRITE
+    assert 'scope="mcp:read mcp:tools:run mcp:tools:write"' in response.headers["WWW-Authenticate"]
     upsert.assert_not_awaited()
 
 

@@ -455,6 +455,7 @@ async def grafana_connection_health(client: GrafanaReadClient) -> GrafanaConnect
     payload = await client.health()
     ok = bool(payload.get("ok"))
     message = str(payload.get("message") or "")
+    status: Literal["connected", "degraded", "offline", "not_configured", "unknown"]
     if message == "grafana_not_configured":
         status = "not_configured"
     elif ok:

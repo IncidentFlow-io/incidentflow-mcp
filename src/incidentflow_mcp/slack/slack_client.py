@@ -251,6 +251,8 @@ def _retry_after_seconds(response: httpx.Response) -> int | None:
 
 def _retry_after_seconds_from_data(data: dict[str, Any]) -> int | None:
     value = data.get("retry_after") or data.get("retry_after_seconds")
+    if value is None:
+        return None
     try:
         return max(0, int(value))
     except (TypeError, ValueError):
