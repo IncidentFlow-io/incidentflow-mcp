@@ -1746,7 +1746,10 @@ _KNOWLEDGE_WRITE_ANNOTATIONS = {
 _DRY_RUN_PROP = {
     "type": "boolean",
     "default": False,
-    "description": "If true, validate and return what would be stored without writing.",
+    "description": (
+        "If true, validate and return what would be stored without writing. "
+        "Still requires write permission (mcp:tools:write)."
+    ),
 }
 _TAGS_PROP = {
     "type": "array",

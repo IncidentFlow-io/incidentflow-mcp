@@ -27,6 +27,8 @@ from incidentflow_mcp.platform_api.incidents_client import PlatformIncidentsClie
 from incidentflow_mcp.tools.correlate_alerts import correlate_alerts as _correlate_alerts_impl
 from incidentflow_mcp.tools.incident_summary import (
     incident_summary as _incident_summary_impl,
+)
+from incidentflow_mcp.tools.incident_summary import (
     incident_summary_from_platform,
 )
 from incidentflow_mcp.tools.schemas import (
@@ -94,10 +96,14 @@ def register_async_tools(
         )
         bearer_token = current_bearer_token()
         if settings.platform_api_base_url and bearer_token:
-            client = PlatformIncidentsClient(settings, bearer_token=bearer_token)
-            incident = await client.get(incident_id)
-            timeline = await client.get_timeline(incident_id) if include_timeline else None
-            result = incident_summary_from_platform(input_data, incident, timeline)
+            incidents_client = PlatformIncidentsClient(settings, bearer_token=bearer_token)
+            incident = await incidents_client.get(incident_id)
+            timeline = (
+                await incidents_client.get_timeline(incident_id) if include_timeline else None
+            )
+            result: IncidentSummaryOutput = incident_summary_from_platform(
+                input_data, incident, timeline
+            )
             data = result.model_dump(mode="json")
             memory_payload = await memory.consult_memory(
                 query=f"{result.title} {result.summary}".strip(),
@@ -109,7 +115,7 @@ def register_async_tools(
             return data
 
         if mode == "sync":
-            result: IncidentSummaryOutput = _incident_summary_impl(input_data)
+            result = _incident_summary_impl(input_data)
             data = result.model_dump(mode="json")
             query = f"{result.title} {result.summary}".strip()
             service = result.affected_services[0] if result.affected_services else None

@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from incidentflow_mcp.tools.knowledge_tools import (
@@ -338,3 +339,97 @@ async def test_memory_consult_returns_none_when_empty() -> None:
     with patch("httpx.AsyncClient.post", new_callable=AsyncMock, return_value=resp):
         ctx = await memory_consult(s, "ws-1", "nothing relevant")
     assert ctx is None
+
+
+def _http_error(status: int, body: dict[str, Any]) -> httpx.HTTPStatusError:
+    request = httpx.Request("POST", "http://platform-api:8000/internal/memory/upsert")
+    response = httpx.Response(status, json=body, request=request)
+    return httpx.HTTPStatusError("upstream", request=request, response=response)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("raised", "expected"),
+    [
+        (_http_error(409, {"code": "knowledge_title_conflict", "message": "exists"}), "CONFLICT"),
+        (
+            _http_error(400, {"code": "knowledge_secret_detected", "message": "secret"}),
+            "INVALID_ARGUMENT",
+        ),
+        (_http_error(422, {"code": "validation_error", "message": "bad"}), "INVALID_ARGUMENT"),
+        (_http_error(403, {"code": "forbidden", "message": "no write"}), "PERMISSION_DENIED"),
+        (_http_error(429, {"code": "rate_limited", "message": "slow down"}), "RATE_LIMITED"),
+        (_http_error(503, {"detail": "qdrant down"}), "UPSTREAM_ERROR"),
+        (httpx.ReadTimeout("timed out"), "TIMEOUT"),
+        (httpx.ConnectError("refused"), "INTEGRATION_UNAVAILABLE"),
+    ],
+)
+async def test_knowledge_upsert_keeps_upstream_error_kind(raised: Exception, expected: str) -> None:
+    from incidentflow_mcp.mcp.errors import structured_tool_exception, tool_error_fields
+
+    s = _make_settings()
+    with (
+        patch("httpx.AsyncClient.post", new_callable=AsyncMock, side_effect=raised),
+        pytest.raises(type(raised)) as exc_info,
+    ):
+        await knowledge_upsert(
+            s,
+            workspace_id="ws-1",
+            document_type="runbook",
+            title="Restart pod",
+            text="steps",
+        )
+
+    fields = tool_error_fields(structured_tool_exception(exc_info.value))
+    assert fields["code"] == expected
+    assert "platform-api:8000" not in fields["message"]
+
+
+@pytest.mark.asyncio
+async def test_upsert_forwards_verified_actor_only() -> None:
+    from incidentflow_mcp.auth.context import clear_current_auth_context, set_current_auth_context
+
+    user_id = "22222222-2222-2222-2222-222222222222"
+    base: dict[str, Any] = {
+        "authenticated": True,
+        "auth_method": "oauth",
+        "bearer_token": None,
+        "client_id": "c",
+        "workspace_id": "ws-1",
+        "workspace_name": None,
+        "workspace_slug": None,
+        "workspace_role": None,
+        "user_id": user_id,
+        "email": None,
+        "plan": None,
+    }
+    cases = [
+        ({**base, "user_verified": True}, {"actor_user_id": user_id, "actor_auth_method": "oauth"}),
+        # Header-supplied identity (local token) is never forwarded.
+        ({**base, "user_verified": False}, {}),
+        # A service-account subject is not a user id.
+        ({**base, "user_verified": True, "user_id": "sa_abc"}, {}),
+    ]
+    s = _make_settings()
+    try:
+        for context, expected in cases:
+            set_current_auth_context(context)  # type: ignore[arg-type]
+            with patch(
+                "httpx.AsyncClient.post",
+                new_callable=AsyncMock,
+                return_value=_resp({"point_id": "p-1", "operation": "created"}),
+            ) as post:
+                await memory_upsert_runbook(s, workspace_id="ws-1", title="T", text="steps")
+            body = post.call_args.kwargs["json"]
+            actor = {k: v for k, v in body.items() if k.startswith("actor_")}
+            assert actor == expected
+
+            set_current_auth_context({**base, "user_verified": True})  # type: ignore[arg-type]
+            with patch("httpx.AsyncClient.post", new_callable=AsyncMock) as post:
+                preview = await memory_upsert_runbook(
+                    s, workspace_id="ws-1", title="T", text="steps", dry_run=True
+                )
+            post.assert_not_awaited()
+            assert "actor_user_id" not in preview["would_write"]
+    finally:
+        clear_current_auth_context()

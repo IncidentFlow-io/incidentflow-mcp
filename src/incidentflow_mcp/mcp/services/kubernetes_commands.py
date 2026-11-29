@@ -30,7 +30,7 @@ _UNAUTHORIZED_CLUSTER_MESSAGE = (
     "You are not authorized to access this Kubernetes cluster or namespace."
 )
 _MISSING_NAMESPACE_MESSAGE = "Please specify a namespace, or use list_namespaces first."
-_K8S_RBAC_ACTIONS = {
+_K8S_RBAC_ACTIONS: dict[str, tuple[str, dict[str, Any]]] = {
     "list_namespaces": ("k8s.list_namespaces", {}),
     "list_pods": ("k8s.list_pods", {}),
     "list_events": ("k8s.list_events", {}),
@@ -310,12 +310,11 @@ async def _send_k8s_command(
             timeout_seconds=timeout_seconds,
         )
     except httpx.HTTPStatusError as exc:
-        response = exc.response
         response = {
             "status": "failed",
             "error": {
-                "code": f"http_{response.status_code}",
-                "message": response.text[:500],
+                "code": f"http_{exc.response.status_code}",
+                "message": exc.response.text[:500],
             },
         }
     except httpx.HTTPError as exc:
@@ -327,7 +326,7 @@ async def _send_k8s_command(
             },
         }
 
-    if cache_key is not None and _command_ok(response):
+    if cache_key is not None and ttl_seconds is not None and _command_ok(response):
         _k8s_read_cache[cache_key] = (time.monotonic() + ttl_seconds, copy.deepcopy(response))
         _k8s_read_cache.move_to_end(cache_key)
         while len(_k8s_read_cache) > _K8S_READ_CACHE_MAX_ENTRIES:

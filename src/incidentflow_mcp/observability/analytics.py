@@ -14,6 +14,7 @@ from redis.exceptions import RedisError
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.metrics import mcp_analytics_events_total
+from incidentflow_mcp.redis_typing import resolve
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +32,8 @@ class ProductAnalyticsPublisher:
         self._client = from_url(self._settings.redis_url, encoding="utf-8", decode_responses=True)
         try:
             await asyncio.wait_for(
-                self._client.ping(), timeout=self._settings.analytics_publish_timeout_ms / 1000
+                resolve(self._client.ping()),
+                timeout=self._settings.analytics_publish_timeout_ms / 1000,
             )
         except (RedisError, TimeoutError):
             logger.exception("Analytics publisher unavailable at startup; MCP remains fail-open")

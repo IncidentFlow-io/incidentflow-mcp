@@ -7,10 +7,12 @@ so the MCP server never touches Qdrant or OpenAI directly.
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any
 
 import httpx
 
+from incidentflow_mcp.auth.context import get_current_auth_context
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.tracing import get_tracer, inject_trace_headers
 
@@ -19,6 +21,29 @@ logger = logging.getLogger(__name__)
 
 class MemoryAPIError(Exception):
     pass
+
+
+def _verified_actor() -> dict[str, str]:
+    """Acting-user fields for Platform writes, from the verified request identity.
+
+    Platform authorizes the write against this user's workspace membership
+    (``knowledge.workspace.write``) and records them in the audit trail. Only a
+    user id that Platform itself issued (OAuth JWT or API-key introspection) is
+    forwarded; a non-UUID subject such as a service account stays a service write.
+    """
+    context = get_current_auth_context()
+    if not context or not context.get("user_verified"):
+        return {}
+    user_id = str(context.get("user_id") or "").strip()
+    try:
+        uuid.UUID(user_id)
+    except ValueError:
+        return {}
+    actor = {"actor_user_id": user_id}
+    auth_method = context.get("auth_method")
+    if auth_method:
+        actor["actor_auth_method"] = str(auth_method)
+    return actor
 
 
 class PlatformAPIMemoryClient:
@@ -168,6 +193,7 @@ class PlatformAPIMemoryClient:
                     "would_write": body,
                 }
 
+            body.update(_verified_actor())
             headers = self._headers()
             inject_trace_headers(headers)
             try:
@@ -333,7 +359,7 @@ def _group_matches(matches: list[dict[str, Any]]) -> dict[str, list[dict[str, An
     """Group raw search matches by document type into compact memory_context buckets."""
     buckets: dict[str, list[dict[str, Any]]] = {v: [] for v in _CONSULT_TYPE_BUCKETS.values()}
     for m in matches:
-        bucket = _CONSULT_TYPE_BUCKETS.get(m.get("type") or m.get("source"))
+        bucket = _CONSULT_TYPE_BUCKETS.get(str(m.get("type") or m.get("source") or ""))
         if not bucket:
             continue
         buckets[bucket].append(

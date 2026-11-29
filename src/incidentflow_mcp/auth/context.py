@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from contextvars import ContextVar
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 
 
 class AuthContext(TypedDict):
@@ -18,6 +18,11 @@ class AuthContext(TypedDict):
     user_id: str | None
     email: str | None
     plan: str | None
+    # True only when ``user_id`` was verified by Platform (OAuth JWT or API-key
+    # introspection), never when it came from a client-supplied header.
+    user_verified: NotRequired[bool]
+    # Granted scopes; None marks an unscoped credential (legacy static PAT).
+    scopes: NotRequired[list[str] | None]
 
 
 _auth_context_var: ContextVar[AuthContext | None] = ContextVar(

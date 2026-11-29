@@ -284,7 +284,7 @@ async def _authorize_scopes(
         required_scope=requirement.scope,
         granted_scopes=[scope for scope in MCP_SCOPES if scope in (granted or [])],
     )
-    detail = f"Insufficient token scope: {requirement.scope} is required for {requirement.target}"
+    detail = insufficient_scope_message(requirement, granted)
     response = _insufficient_scope(detail, scope=challenge_scope(requirement))
     if (
         requirement.scope == SCOPE_TOOLS_WRITE
@@ -362,6 +362,7 @@ async def _attempt_oauth_validation(
             email=(str(claims.get("email")) if claims.get("email") else None),
             plan=None,
             scopes=_claim_scopes(claims),
+            user_verified=True,
         )
         return JSONResponse(status_code=200, content={})
 
@@ -514,14 +515,15 @@ async def introspect_managed_pat(
     required_scope: str | None,
 ) -> JSONResponse | None:
     settings = get_settings()
-    if not settings.managed_token_introspection_enabled():
+    base_url = settings.platform_api_base_url
+    if not settings.managed_token_introspection_enabled() or not base_url:
         return JSONResponse(status_code=404, content={})
 
     cached = _introspection_cache_get(token, required_scope)
     if cached is not None:
         return await _accept_introspected_token(request, token, cached)
 
-    url = f"{settings.platform_api_base_url.rstrip('/')}{settings.platform_api_introspect_path}"
+    url = f"{base_url.rstrip('/')}{settings.platform_api_introspect_path}"
     payload = {"required_scope": required_scope}
 
     try:
@@ -580,6 +582,7 @@ async def _accept_introspected_token(
         user_id=data.get("user_id"),
         email=data.get("email"),
         plan=None,
+        user_verified=True,
     )
     return JSONResponse(status_code=200, content={})
 
@@ -694,6 +697,27 @@ def _unauthorized(detail: str, *, required_scope: str | None = None) -> JSONResp
     )
 
 
+def insufficient_scope_message(requirement: ScopeRequirement, granted: Any) -> str:
+    """Human-readable refusal that tells the user how to proceed."""
+
+    granted_list = [scope for scope in MCP_SCOPES if scope in (granted or [])]
+    granted_text = " ".join(granted_list) or "no MCP scopes"
+    base = (
+        f"Insufficient token scope: {requirement.scope} is required for {requirement.target}; "
+        f"this authorization grants {granted_text}."
+    )
+    if requirement.scope != SCOPE_TOOLS_WRITE:
+        return base
+    tool = requirement.target.removeprefix("tools/call:")
+    return (
+        f"{base} {tool} changes workspace data, so it needs write access even with "
+        "dry_run=true (previews are authorized like writes). Re-authorize the IncidentFlow "
+        "connector and approve the additional mcp:tools:write permission, then retry. "
+        "Workspace roles do not extend the OAuth grant, and refreshing the token keeps "
+        "the original scope."
+    )
+
+
 def _insufficient_scope(detail: str, *, scope: str | None) -> JSONResponse:
     """RFC 6750 §3.1: a valid token without the needed scope is 403, not 401.
 
@@ -795,9 +819,10 @@ def _set_auth_context(
     email: str | None = None,
     plan: str | None = None,
     scopes: list[str] | None = None,
+    user_verified: bool = False,
 ) -> None:
     """``scopes=None`` marks an unscoped credential (legacy static PAT)."""
-    context = {
+    context: AuthContext = {
         "authenticated": authenticated,
         "auth_method": auth_method,
         "bearer_token": bearer_token,
@@ -810,6 +835,7 @@ def _set_auth_context(
         "email": email,
         "plan": plan,
         "scopes": scopes,
+        "user_verified": user_verified and bool(user_id),
     }
     request.state.auth_context = context
     set_current_auth_context(context)

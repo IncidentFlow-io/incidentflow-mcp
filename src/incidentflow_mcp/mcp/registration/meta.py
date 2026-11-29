@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -288,7 +289,7 @@ def _mcp_version_payload(settings: Settings) -> dict[str, Any]:
 
 
 def _client_payload() -> dict[str, str]:
-    auth_context = get_current_auth_context() or {}
+    auth_context: Mapping[str, object] = get_current_auth_context() or {}
     client_id = str(auth_context.get("client_id") or "").strip()
     client_name = client_id or "MCP client"
     lowered = client_name.lower()
