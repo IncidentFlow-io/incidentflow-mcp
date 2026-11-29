@@ -9,6 +9,7 @@ from mcp.server.fastmcp import FastMCP
 
 from incidentflow_mcp.auth.context import get_current_auth_context
 from incidentflow_mcp.auth.principal import IncidentFlowPrincipal, require_principal
+from incidentflow_mcp.auth.scopes import SCOPE_TOOLS_RUN, SCOPE_TOOLS_WRITE
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.integrations import (
     ResolvedIntegrationContext,
@@ -38,8 +39,13 @@ class ToolRegistrationContext:
             ),
             "annotations": spec.annotations,
         }
-        if spec.meta:
-            metadata["meta"] = spec.meta
+        scope = (
+            SCOPE_TOOLS_RUN if spec.annotations.get("readOnlyHint") is True else SCOPE_TOOLS_WRITE
+        )
+        metadata["meta"] = {
+            **spec.meta,
+            "securitySchemes": [{"type": "oauth2", "scopes": [scope]}],
+        }
         if spec.structured_output is not None:
             metadata["structured_output"] = spec.structured_output
         return metadata

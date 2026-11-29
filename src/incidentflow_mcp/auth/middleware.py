@@ -20,6 +20,8 @@ from incidentflow_mcp.auth.context import clear_current_auth_context, set_curren
 from incidentflow_mcp.auth.oauth import validate_oauth_access_token
 from incidentflow_mcp.auth.repository import get_token_repository
 from incidentflow_mcp.auth.scopes import (
+    MCP_SCOPES,
+    SCOPE_TOOLS_WRITE,
     ScopeRequirement,
     challenge_scope,
     decide,
@@ -81,7 +83,7 @@ def _record_auth_failure(reason: str) -> None:
     mcp_auth_failures_total.labels(reason=reason).inc()
 
 
-def _log_auth_failure(request: Request, *, reason: str) -> None:
+def _log_auth_failure(request: Request, *, reason: str, **scope_fields: Any) -> None:
     logger.warning(
         "auth_failed",
         extra=compact_log_fields(
@@ -93,6 +95,7 @@ def _log_auth_failure(request: Request, *, reason: str) -> None:
             request_id=getattr(request.state, "request_id", None),
             forwarded_ip=_client_ip(request),
             user_agent=request.headers.get("user-agent", "")[:200],
+            **scope_fields,
         ),
     )
 
@@ -202,7 +205,7 @@ async def _verify_bearer(request: Request) -> JSONResponse | None:
     )
     if oauth_check is not None:
         if oauth_check.status_code == 200:
-            return _authorize_scopes(request, requirement)
+            return await _authorize_scopes(request, requirement)
         return oauth_check
 
     pat_check = await introspect_managed_pat(
@@ -212,21 +215,21 @@ async def _verify_bearer(request: Request) -> JSONResponse | None:
     )
     if pat_check is not None:
         if pat_check.status_code == 200:
-            return _authorize_scopes(request, requirement)
+            return await _authorize_scopes(request, requirement)
         if pat_check.status_code != 404:
             return pat_check
 
     local_check = validate_local_pat(request=request, token=token, required_scope=required_scope)
     if local_check is not None:
         if local_check.status_code == 200:
-            return _authorize_scopes(request, requirement)
+            return await _authorize_scopes(request, requirement)
         if local_check.status_code != 404:
             return local_check
 
     static_check = validate_static_pat(request=request, token=token)
     if static_check is not None:
         if static_check.status_code == 200:
-            return _authorize_scopes(request, requirement)
+            return await _authorize_scopes(request, requirement)
         return static_check
 
     if not _any_auth_configured():
@@ -258,7 +261,7 @@ def _challenge(request: Request, requirement: ScopeRequirement | None) -> str | 
     return _required_scope_for_request(request)
 
 
-def _authorize_scopes(
+async def _authorize_scopes(
     request: Request, requirement: ScopeRequirement | None
 ) -> JSONResponse | None:
     """Apply the MCP permission model to an authenticated request."""
@@ -275,11 +278,36 @@ def _authorize_scopes(
     if decision == "allow":
         return None
     _record_auth_failure("insufficient_scope")
-    _log_auth_failure(request, reason="insufficient_scope")
-    return _insufficient_scope(
-        f"Insufficient token scope: {requirement.scope} is required for {requirement.target}",
-        scope=challenge_scope(requirement),
+    _log_auth_failure(
+        request,
+        reason="insufficient_scope",
+        required_scope=requirement.scope,
+        granted_scopes=[scope for scope in MCP_SCOPES if scope in (granted or [])],
     )
+    detail = f"Insufficient token scope: {requirement.scope} is required for {requirement.target}"
+    response = _insufficient_scope(detail, scope=challenge_scope(requirement))
+    if (
+        requirement.scope == SCOPE_TOOLS_WRITE
+        and auth_method == "oauth"
+        and request.headers.get("user-agent", "").startswith("openai-mcp/")
+    ):
+        # OpenAI's connector expects a tool result for incremental OAuth. Other
+        # MCP clients use the HTTP challenge. Neither path dispatches the tool.
+        payload = await request.json()
+        rpc_id = payload.get("id") if isinstance(payload, dict) else None
+        if type(rpc_id) in (str, int) and payload.get("jsonrpc") == "2.0":
+            return JSONResponse(
+                content={
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": {
+                        "isError": True,
+                        "content": [{"type": "text", "text": detail}],
+                        "_meta": {"mcp/www_authenticate": [response.headers["WWW-Authenticate"]]},
+                    },
+                }
+            )
+    return response
 
 
 async def _attempt_oauth_validation(
@@ -675,7 +703,7 @@ def _insufficient_scope(detail: str, *, scope: str | None) -> JSONResponse:
 
     settings = get_settings()
     challenge = (
-        f'Bearer error="insufficient_scope", '
+        'Bearer error="insufficient_scope", error_description="Additional OAuth scope required", '
         f'resource_metadata="{settings.mcp_resource_metadata_url}"'
     )
     if scope:
