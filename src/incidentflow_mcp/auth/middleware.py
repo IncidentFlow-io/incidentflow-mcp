@@ -16,7 +16,11 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
-from incidentflow_mcp.auth.context import clear_current_auth_context, set_current_auth_context
+from incidentflow_mcp.auth.context import (
+    AuthContext,
+    clear_current_auth_context,
+    set_current_auth_context,
+)
 from incidentflow_mcp.auth.oauth import validate_oauth_access_token
 from incidentflow_mcp.auth.repository import get_token_repository
 from incidentflow_mcp.auth.scopes import (

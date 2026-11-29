@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from dataclasses import dataclass
+from typing import Any, cast
 
 try:
     from redis.asyncio import Redis, from_url
@@ -126,17 +127,20 @@ class RedisRateLimitStore:
 
         key = self._key("bucket", scope, identity_key)
         try:
-            allowed, remaining, reset_after_ms = await resolve(
-                self._client.eval(
-                    _TOKEN_BUCKET_LUA,
-                    1,
-                    key,
-                    now_ms,
-                    limit_per_min,
-                    refill_per_sec,
-                    cost,
-                    ttl_ms,
-                )
+            reply = cast(
+                list[Any],
+                await resolve(
+                    self._client.eval(
+                        _TOKEN_BUCKET_LUA,
+                        1,
+                        key,
+                        now_ms,
+                        limit_per_min,
+                        refill_per_sec,
+                        cost,
+                        ttl_ms,
+                    )
+                ),
             )
         except RedisError as exc:
             self._on_backend_error("take_token", exc)
@@ -147,6 +151,7 @@ class RedisRateLimitStore:
                 reset_after_ms=0,
             )
 
+        allowed, remaining, reset_after_ms = reply
         return TokenBucketResult(
             allowed=bool(int(allowed)),
             limit=limit_per_min,
@@ -164,16 +169,19 @@ class RedisRateLimitStore:
     ) -> bool:
         key = self._key("concurrency", scope, identity_key)
         try:
-            acquired, _ = await resolve(
-                self._client.eval(
-                    _ACQUIRE_CONCURRENCY_LUA,
-                    1,
-                    key,
-                    limit,
-                    ttl_ms,
-                )
+            acquired_result = cast(
+                list[Any],
+                await resolve(
+                    self._client.eval(
+                        _ACQUIRE_CONCURRENCY_LUA,
+                        1,
+                        key,
+                        limit,
+                        ttl_ms,
+                    )
+                ),
             )
-            return bool(int(acquired))
+            return bool(int(acquired_result[0]))
         except RedisError as exc:
             self._on_backend_error("acquire_concurrency", exc)
             return True
