@@ -12,6 +12,7 @@
     "data": {
       "anyOf": [
         {
+          "additionalProperties": false,
           "properties": {
             "sources": {
               "items": {

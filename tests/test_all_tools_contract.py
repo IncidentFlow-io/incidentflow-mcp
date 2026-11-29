@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 
-import jsonschema
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
@@ -143,7 +142,7 @@ _STRICT_SUCCESS_SAMPLES: dict[str, dict] = {
             "image": {"signed": False, "signature_verified": False},
         },
     },
-    "slack_alert_thread": {
+    "slack_alert_thread:summary": {
         "title": "DB latency",
         "status": "investigating",
         "summary": "elevated p99",
@@ -156,7 +155,78 @@ _STRICT_SUCCESS_SAMPLES: dict[str, dict] = {
         "risks": [],
         "open_questions": [],
     },
-    "knowledge_upsert_stored": {
+    "slack_alert_thread:raw": {
+        "root_alert": None,
+        "thread": {"reply_count": 0, "replies": []},
+        "analysis": {"summary": "No replies"},
+    },
+    "slack_alerts_list": {
+        "channel_id": "C123",
+        "requested_limit": 10,
+        "returned": 0,
+        "alerts": [],
+    },
+    "grafana_list_dashboards": {"dashboards": [{"uid": "app", "title": "App"}], "returned": 1},
+    "correlate_alerts": {
+        "total_alerts": 1,
+        "clusters": [],
+        "uncorrelated_alert_ids": ["a1"],
+        "analysis_window_minutes": 60,
+        "summary": "One alert remained uncorrelated.",
+        "memory_context": {"matches": []},
+    },
+    "incident_summary:sync": {
+        "incident_id": "inc-1",
+        "title": "API latency",
+        "severity": "warning",
+        "status": "investigating",
+        "summary": "Elevated latency.",
+        "affected_services": ["api"],
+        "timeline": [],
+        "recommendations": [],
+        "memory_context": {"matches": []},
+    },
+    "incident_summary:queued": {
+        "mode": "async",
+        "job_id": "job-1",
+        "job_status": "queued",
+        "poll_after_seconds": 2,
+    },
+    "incident_summary:completed": {
+        "mode": "completed",
+        "job_id": "job-1",
+        "job_status": "succeeded",
+        "result": {"summary": "Elevated latency."},
+        "artifact_refs": [],
+        "updated_at": "2026-11-29T20:00:00Z",
+    },
+    "k8s_connection_health": {
+        "status": "connected",
+        "healthy": True,
+        "checked_at": "2026-11-29T20:00:00Z",
+        "permissions": {"list_namespaces": True},
+        "meta": {"duration_ms": 12.0, "cache": {"hits": 2, "misses": 0}},
+        "latency_breakdown": {"list_namespaces_ms": 1.0, "mcp_handler_ms": None},
+        "connection": {"source": "shared_dev_agent", "environment": "dev"},
+        "agent": {"healthy": True},
+        "rbac": {"permissions": {"list_namespaces": {"allowed": True}}},
+    },
+    "logs_list_sources": {
+        "sources": [{"id": "source-1", "provider": "grafana", "health": {"healthy": True}}],
+    },
+    "logs_query": {
+        "entries": [{"line": "ready", "labels": {"service": "api"}}],
+        "truncated": True,
+        "truncation": {
+            "reason": "line_limit",
+            "returned": 1,
+            "detail": "More lines match.",
+            "hint": "Narrow time_range.",
+        },
+        "applied_limits": {"max_lines": 1},
+        "warnings": [],
+    },
+    "knowledge_upsert:stored": {
         "stored": True,
         "type": "runbook",
         "id": "rb-1",
@@ -167,7 +237,7 @@ _STRICT_SUCCESS_SAMPLES: dict[str, dict] = {
         "point_id": "p1",
         "text_hash": "abc",
     },
-    "knowledge_upsert_dry_run": {
+    "knowledge_upsert:dry_run": {
         "stored": False,
         "dry_run": True,
         "validated": True,
@@ -183,8 +253,9 @@ _STRICT_SUCCESS_SAMPLES: dict[str, dict] = {
 def test_strict_tool_success_samples_validate(key: str) -> None:
     from incidentflow_mcp.tools.contracts import success_envelope
 
-    tool_name = key.split("_dry_run")[0].split("_stored")[0] if "knowledge_upsert" in key else key
+    tool_name = key.partition(":")[0]
     envelope = success_envelope(_STRICT_SUCCESS_SAMPLES[key], tool_name=tool_name)
-    jsonschema.Draft202012Validator(
-        build_output_schema(tool_name), format_checker=FormatChecker()
-    ).validate(envelope)
+    validator = Draft202012Validator(build_output_schema(tool_name), format_checker=FormatChecker())
+    validator.validate(envelope)
+    unexpected = {**envelope, "data": {**envelope["data"], "unexpected_field": True}}
+    assert not validator.is_valid(unexpected)

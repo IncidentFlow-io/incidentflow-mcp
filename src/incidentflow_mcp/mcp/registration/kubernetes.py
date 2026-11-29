@@ -219,12 +219,6 @@ def register_kubernetes_tools(
         guard = await resolve_tool_guard("k8s_connection_health")
         if isinstance(guard, str):
             return _structured_guard_error(guard)
-        selector: _ClusterSelector = {
-            "environment": environment,
-            "cluster_name": cluster_name,
-            "cluster_id": cluster_id,
-            "timeout_seconds": timeout_seconds,
-        }
         if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
             cluster_id = cluster_id or guard.resource_id
         client = PlatformAPIAgentCommandsClient(settings)
@@ -241,6 +235,12 @@ def register_kubernetes_tools(
             settings,
         )
         # Optional sections replace the former k8s_agent_status and k8s_rbac_check tools.
+        selector: _ClusterSelector = {
+            "environment": environment,
+            "cluster_name": cluster_name,
+            "cluster_id": payload.get("cluster_id") or cluster_id,
+            "timeout_seconds": timeout_seconds,
+        }
         if include_agent_status:
             payload["agent"] = await k8s_agent_status(**selector)
         if include_rbac:

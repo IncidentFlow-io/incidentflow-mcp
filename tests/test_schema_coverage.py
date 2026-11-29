@@ -39,13 +39,21 @@ _META_TOOLS = {
 # Operational tools whose data schema is intentionally strict (extra="forbid").
 # Adding/removing a tool here is a deliberate contract decision, not an accident.
 EXPECTED_STRICT_TOOLS = {
-    "knowledge_upsert",
+    "correlate_alerts",
     "grafana_connection_health",
+    "grafana_list_dashboards",
+    "incident_summary",
     "integration_guide",
-    "investigation_list",
-    "investigation_get",
     "investigation_continue",
+    "investigation_get",
+    "investigation_list",
     "investigation_recheck",
+    "k8s_connection_health",
+    "knowledge_upsert",
+    "logs_list_sources",
+    "logs_query",
+    "slack_alert_thread",
+    "slack_alerts_list",
 }
 
 

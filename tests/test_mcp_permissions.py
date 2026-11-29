@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
+from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from incidentflow_mcp.app import create_app
+from incidentflow_mcp.auth import middleware
 from incidentflow_mcp.auth.repository import InMemoryTokenRepository, TokenRecord
 from incidentflow_mcp.auth.scopes import (
     SCOPE_READ,
@@ -130,6 +134,13 @@ def test_read_only_token_can_discover_but_not_call_tools(monkeypatch) -> None:
         called = _post(client, token, _call("incidentflow_capabilities"))
 
     assert listed.status_code == 200
+    data = next(line[6:] for line in listed.text.splitlines() if line.startswith("data: "))
+    tools = {tool["name"]: tool for tool in json.loads(data)["result"]["tools"]}
+    for name, scope in (
+        ("knowledge_get", SCOPE_TOOLS_RUN),
+        ("knowledge_upsert", SCOPE_TOOLS_WRITE),
+    ):
+        assert tools[name]["_meta"]["securitySchemes"] == [{"type": "oauth2", "scopes": [scope]}]
     assert called.status_code == 403
     assert called.json()["error"] == "insufficient_scope"
     assert called.json()["required_scope"] == "mcp:read mcp:tools:run"
@@ -160,6 +171,48 @@ def test_write_token_reaches_write_tool(monkeypatch) -> None:
     assert write.status_code == 200
 
 
+def test_openai_oauth_write_challenge_is_a_tool_error(monkeypatch) -> None:
+    client, token = _client(monkeypatch, [SCOPE_TOOLS_RUN])
+
+    async def authenticate(*, request, **kwargs):
+        middleware._set_auth_context(
+            request, authenticated=True, auth_method="oauth", scopes=[SCOPE_TOOLS_RUN]
+        )
+        return JSONResponse(content={})
+
+    monkeypatch.setattr(middleware, "_attempt_oauth_validation", authenticate)
+    upsert = AsyncMock()
+    monkeypatch.setattr("incidentflow_mcp.mcp.registration.knowledge.knowledge_upsert", upsert)
+    body = _call("knowledge_upsert")
+    body["id"] = "write-1"
+    body["params"]["arguments"] = {
+        "document_type": "knowledge",
+        "title": "Scope regression",
+        "text": "This write must be denied.",
+    }
+    with client:
+        generic = _post(client, token, body)
+        openai = client.post(
+            "/mcp",
+            json=body,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json, text/event-stream",
+                "User-Agent": "openai-mcp/1.0.0 (Codex)",
+            },
+        )
+
+    assert generic.status_code == 403
+    assert openai.status_code == 200
+    payload = openai.json()
+    assert (payload["jsonrpc"], payload["id"]) == ("2.0", "write-1")
+    result = payload["result"]
+    assert result["isError"] is True
+    assert result["_meta"]["mcp/www_authenticate"] == [generic.headers["WWW-Authenticate"]]
+    assert 'scope="mcp:read mcp:tools:run mcp:tools:write"' in generic.headers["WWW-Authenticate"]
+    upsert.assert_not_awaited()
+
+
 def test_no_header_challenge_advertises_read_and_run(monkeypatch) -> None:
     client, _ = _client(monkeypatch, [SCOPE_READ])
     with client:
@@ -171,8 +224,6 @@ def test_no_header_challenge_advertises_read_and_run(monkeypatch) -> None:
 def test_introspected_api_key_scopes_and_exchange(monkeypatch) -> None:
     """Workspace/personal API keys: scopes from introspection, Platform gets a JWT."""
     import httpx
-
-    from incidentflow_mcp.auth import middleware
 
     settings = Settings(
         _env_file=None,
@@ -245,8 +296,6 @@ def test_introspected_api_key_scopes_and_exchange(monkeypatch) -> None:
 
 def test_introspection_cache_never_outlives_the_key() -> None:
     from datetime import timedelta
-
-    from incidentflow_mcp.auth import middleware
 
     middleware.clear_introspection_cache()
     soon = (datetime.now(UTC) + timedelta(seconds=5)).isoformat()

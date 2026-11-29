@@ -80,6 +80,8 @@ class GrafanaConnectionHealthOutput(BaseModel):
 
 
 class ListDashboardsOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     dashboards: list[DashboardItem] = Field(default_factory=list)
     returned: int = 0
 

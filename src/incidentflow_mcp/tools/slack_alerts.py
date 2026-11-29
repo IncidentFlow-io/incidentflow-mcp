@@ -4,7 +4,7 @@ import re
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from incidentflow_mcp.slack.slack_client import SlackClient, SlackThreadFetchResult
 from incidentflow_mcp.slack.thread_analyzer import (
@@ -82,6 +82,8 @@ class SlackAlertMessage(BaseModel):
 
 
 class SlackAlertsOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     channel_id: str
     channel_name: str | None = None
     requested_limit: int
@@ -92,6 +94,8 @@ class SlackAlertsOutput(BaseModel):
 
 
 class SlackAlertThreadOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     root_alert: SlackAlertMessage | None = None
     thread: SlackThreadContext
     analysis: ThreadAggregateAnalysis

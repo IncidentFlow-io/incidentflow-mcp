@@ -42,6 +42,7 @@
     "data": {
       "anyOf": [
         {
+          "additionalProperties": false,
           "properties": {
             "applied_limits": {
               "additionalProperties": {

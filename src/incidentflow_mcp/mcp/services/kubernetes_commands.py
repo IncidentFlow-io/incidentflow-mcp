@@ -107,34 +107,12 @@ async def _resolve_k8s_cluster_id(
     # failure as INVALID_ARGUMENT.
     clusters = await client.list_clusters(bearer_token=bearer_token)
 
-    connected = [item for item in clusters if item.get("connected") is True]
-    if not connected:
+    cluster = _select_k8s_cluster_summary(
+        clusters, environment=environment, cluster_name=cluster_name, connected_only=True
+    )
+    if cluster is None:
         raise ValueError(_NO_CONNECTED_CLUSTER_MESSAGE)
-
-    wanted_environment = _normalize_k8s_environment(environment)
-    wanted_name = cluster_name.strip().lower() if cluster_name is not None else ""
-
-    matches = connected
-    if wanted_environment:
-        matches = [
-            item
-            for item in matches
-            if _normalize_k8s_environment(str(item.get("environment") or "")) == wanted_environment
-            or wanted_environment in _cluster_search_values(item)
-        ]
-    if wanted_name:
-        matches = [item for item in matches if wanted_name in _cluster_search_values(item)]
-
-    if not wanted_environment and not wanted_name and len(matches) == 1:
-        return str(matches[0]["cluster_id"])
-
-    if not matches:
-        raise ValueError(_NO_CONNECTED_CLUSTER_MESSAGE)
-
-    if len(matches) > 1:
-        raise ValueError(_MULTIPLE_CLUSTERS_MESSAGE)
-
-    return str(matches[0]["cluster_id"])
+    return str(cluster["cluster_id"])
 
 
 def _checked_at() -> str:
@@ -282,8 +260,8 @@ def _select_k8s_cluster_summary(
             cluster_name=cluster_name,
         )
     ]
-    if connected_only:
-        matches = [cluster for cluster in matches if cluster.get("connected") is True]
+    connected_matches = [cluster for cluster in matches if cluster.get("connected") is True]
+    matches = connected_matches if connected_only else connected_matches or matches
     if not matches:
         return None
     if len(matches) > 1:

@@ -483,6 +483,7 @@
       "type": "object"
     },
     "SlackAlertThreadOutput": {
+      "additionalProperties": false,
       "properties": {
         "analysis": {
           "$ref": "#/$defs/ThreadAggregateAnalysis"

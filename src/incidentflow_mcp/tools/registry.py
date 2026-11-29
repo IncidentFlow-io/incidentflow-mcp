@@ -1947,8 +1947,8 @@ _TOOL_SPECS.extend(
                 "k8s_get_pod_logs. Results are single-shot with no pagination: when "
                 "truncated is true, truncation.reason says whether the line limit or the "
                 "byte budget was hit, and you should narrow time_range, scope, or "
-                "filters instead of requesting a next page. To read lines around one "
-                "timestamp, pass around instead of time_range."
+                "filters instead of requesting a next page. Provide exactly one of "
+                "time_range for a search interval or around for lines near a timestamp."
             ),
             input_schema={
                 "type": "object",

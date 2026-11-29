@@ -8,6 +8,7 @@ on:
       - 'scripts/contract_check.py'
       - 'src/incidentflow_mcp/tools/**'
       - 'src/incidentflow_mcp/mcp/**'
+      - 'src/incidentflow_mcp/auth/**'
       - 'src/incidentflow_mcp/http/**'
       - 'src/incidentflow_mcp/version.py'
       - 'src/incidentflow_mcp/config.py'
@@ -17,6 +18,7 @@ on:
       - 'tests/test_schema_endpoints.py'
       - 'tests/test_all_tools_contract.py'
       - 'tests/test_tool_metadata.py'
+      - 'tests/test_mcp_permissions.py'
       - 'tests/test_integration_status_tools.py'
       - 'tests/test_async_orchestration.py'
       - 'pyproject.toml'
@@ -30,6 +32,7 @@ on:
       - 'scripts/contract_check.py'
       - 'src/incidentflow_mcp/tools/**'
       - 'src/incidentflow_mcp/mcp/**'
+      - 'src/incidentflow_mcp/auth/**'
       - 'src/incidentflow_mcp/http/**'
       - 'src/incidentflow_mcp/version.py'
       - 'src/incidentflow_mcp/config.py'
@@ -39,6 +42,7 @@ on:
       - 'tests/test_schema_endpoints.py'
       - 'tests/test_all_tools_contract.py'
       - 'tests/test_tool_metadata.py'
+      - 'tests/test_mcp_permissions.py'
       - 'tests/test_integration_status_tools.py'
       - 'tests/test_async_orchestration.py'
       - 'pyproject.toml'
@@ -84,9 +88,11 @@ jobs:
       - name: Lint contract code
         run: |
           uv run ruff check \
+            src/incidentflow_mcp/auth/middleware.py \
             src/incidentflow_mcp/tools/contracts.py \
             src/incidentflow_mcp/tools/output_models.py \
             src/incidentflow_mcp/mcp/server.py \
+            src/incidentflow_mcp/mcp/context.py \
             src/incidentflow_mcp/mcp/errors.py \
             src/incidentflow_mcp/mcp/compatibility/fastmcp_contracts.py \
             scripts/generate_tool_schemas.py \
@@ -96,6 +102,7 @@ jobs:
             tests/test_schema_coverage.py \
             tests/test_schema_endpoints.py \
             tests/test_all_tools_contract.py \
+            tests/test_mcp_permissions.py \
             tests/test_integration_status_tools.py
 
       - name: Validate runtime response contracts
@@ -106,6 +113,7 @@ jobs:
             tests/test_schema_endpoints.py \
             tests/test_all_tools_contract.py \
             tests/test_tool_metadata.py \
+            tests/test_mcp_permissions.py \
             tests/test_integration_status_tools.py \
             tests/test_async_orchestration.py::test_structured_tool_exception_wraps_http_status_body \
             tests/test_async_orchestration.py::test_fastmcp_unknown_tool_arguments_return_structured_validation_error
