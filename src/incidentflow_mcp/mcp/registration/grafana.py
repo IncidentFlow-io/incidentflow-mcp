@@ -84,6 +84,8 @@ def register_grafana_tools(
         payload = result.model_dump(mode="json")
         if not include_queries:
             payload.pop("panel_queries", None)
+        elif response_mode == "compact":
+            grafana_tools.limit_panel_queries_to_returned_panels(payload)
         return payload
 
     @ctx.mcp.tool(**ctx.metadata("grafana_metrics_query"))

@@ -10,12 +10,15 @@ wrapper turns into an error envelope); uncaught exceptions are mapped by
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 import httpx
 from pydantic import ValidationError
 
 from incidentflow_mcp.tools.contracts import ErrorCode, default_retryable
+
+logger = logging.getLogger(__name__)
 
 # Marker key: a dict carrying this key is an inline tool-error signal, not data.
 TOOL_ERROR_MARKER = "__tool_error__"
@@ -81,16 +84,63 @@ def _upstream_http_message(status_code: int, body: Any) -> str:
     return f"Upstream request failed with HTTP {status_code}"
 
 
+_MAX_UPSTREAM_TEXT = 500
+_UPSTREAM_KEYS = ("code", "error", "message", "detail", "details", "request_id")
+
+
+def _validation_errors(exc: ValidationError) -> list[dict[str, Any]]:
+    """JSON-safe, bounded validation errors (no doc URLs, no exception objects)."""
+
+    errors: list[dict[str, Any]] = []
+    for item in exc.errors()[:20]:
+        entry: dict[str, Any] = {
+            "type": item.get("type"),
+            "loc": [part if isinstance(part, (str, int)) else str(part) for part in item["loc"]],
+            "msg": str(item.get("msg") or "")[:300],
+        }
+        value = item.get("input")
+        if isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 200):
+            entry["input"] = value
+        errors.append(entry)
+    return errors
+
+
+def _validation_message(errors: list[dict[str, Any]]) -> str:
+    if not errors:
+        return "Invalid tool arguments"
+    first = errors[0]
+    location = ".".join(str(part) for part in first["loc"]) or "arguments"
+    return f"Invalid tool arguments: {location}: {first['msg']}"
+
+
+def _bounded_upstream_body(body: Any) -> Any:
+    """Keep only the error-shaped part of an upstream body, size-bounded."""
+
+    if isinstance(body, dict):
+        kept = {key: body[key] for key in _UPSTREAM_KEYS if key in body}
+        text = json.dumps(kept, default=str)
+        if len(text) > _MAX_UPSTREAM_TEXT * 4:
+            return {"truncated": True, "message": text[:_MAX_UPSTREAM_TEXT]}
+        return kept or None
+    if isinstance(body, str):
+        return body.strip()[:_MAX_UPSTREAM_TEXT] or None
+    return None
+
+
 def map_exception(exc: Exception) -> dict[str, Any]:
-    """Map an exception to canonical error fields ``{code, message, retryable, details}``."""
+    """Map an exception to canonical error fields ``{code, message, retryable, details}``.
+
+    Messages never carry internal URLs, stack traces or exception reprs.
+    """
 
     # pydantic input validation
     if isinstance(exc, ValidationError):
+        errors = _validation_errors(exc)
         return {
             "code": ErrorCode.INVALID_ARGUMENT,
-            "message": "Invalid tool arguments",
+            "message": _validation_message(errors),
             "retryable": False,
-            "details": {"errors": exc.errors()},
+            "details": {"errors": errors},
         }
 
     # plain argument errors raised by handlers
@@ -114,8 +164,9 @@ def map_exception(exc: Exception) -> dict[str, Any]:
             body = exc.response.json()
         except ValueError:
             body = exc.response.text
-        if body:
-            details["upstream_response"] = body
+        upstream = _bounded_upstream_body(body)
+        if upstream:
+            details["upstream_response"] = upstream
         return {
             "code": code,
             # str(exc) embeds the internal upstream URL; never return it to clients.
@@ -124,35 +175,38 @@ def map_exception(exc: Exception) -> dict[str, Any]:
             "details": details,
         }
 
+    # httpx messages can embed internal hostnames/URLs: use fixed messages.
     if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
         return {
             "code": ErrorCode.TIMEOUT,
-            "message": str(exc) or "Upstream request timed out",
+            "message": "Upstream request timed out",
             "retryable": True,
-            "details": None,
+            "details": {"dependency_error": exc.__class__.__name__},
         }
 
     if isinstance(exc, (httpx.ConnectError, httpx.ConnectTimeout, ConnectionError)):
         return {
             "code": ErrorCode.INTEGRATION_UNAVAILABLE,
-            "message": str(exc) or "Upstream integration is unavailable",
+            "message": "Upstream integration is unavailable",
             "retryable": True,
-            "details": None,
+            "details": {"dependency_error": exc.__class__.__name__},
         }
 
     if isinstance(exc, httpx.HTTPError):
         return {
             "code": ErrorCode.UPSTREAM_ERROR,
-            "message": str(exc),
+            "message": "Upstream request failed",
             "retryable": True,
-            "details": None,
+            "details": {"dependency_error": exc.__class__.__name__},
         }
 
+    # Unexpected failure: the exception text may hold internals; log it, do not return it.
+    logger.warning("mcp_tool_internal_error", exc_info=exc)
     return {
         "code": ErrorCode.INTERNAL_ERROR,
-        "message": str(exc) or exc.__class__.__name__,
+        "message": "Internal error while running the tool",
         "retryable": False,
-        "details": None,
+        "details": {"exception_type": exc.__class__.__name__},
     }
 
 

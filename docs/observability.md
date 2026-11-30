@@ -144,6 +144,35 @@ sum(rate(mcp_tool_requests_total{tool="unknown",traffic_type="business"}[5m]))
 clamp_min(sum(rate(mcp_tool_requests_total{traffic_type="business"}[5m])), 0.001)
 ```
 
+## Tool execution guard metrics (2026-11-30)
+
+The concurrency slot and the deadline are enforced around the tool coroutine
+(`rate_limit/execution.py`), not around the HTTP/SSE response: in stateless
+Streamable HTTP the SDK runs the tool in its own task group.
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `mcp_tool_calls_total` | counter | `tools/call` requests that reached the guard |
+| `mcp_tool_rate_limited_total` | counter | rejected by the per-tool token bucket |
+| `mcp_tool_concurrency_rejections_total` | counter | rejected because the slot limit was reached (no queue) |
+| `mcp_tool_timeouts_total` | counter | tool cancelled at its deadline (or stream backstop fired) |
+| `mcp_tool_cancellations_total` | counter | tool cancelled before completion: client disconnect or shutdown |
+| `mcp_tool_active_executions` | gauge | executions holding a slot in this process |
+| `mcp_tool_request_duration_seconds` | histogram | end-to-end tool request latency by `category`/`tool`/`outcome` |
+
+Policy: slots are counted per tool and per rate-limit bucket (principal,
+workspace or IP) in Redis, shared by all replicas, with a TTL of timeout + 5 s
+(min 60 s) as a crash backstop. If Redis is unavailable the store fails open
+(no concurrency limit) and increments `mcp_rate_limit_backend_errors_total`.
+Over-limit calls are rejected immediately with `RATE_LIMITED`
+(`details.reason=concurrency_limit`); there is no waiting queue. Labels carry no
+request or workspace ids.
+
+The `category` label of `mcp_tool_*` metrics and `mcp_registered_tools` comes
+from `incidentflow_mcp/tools/categories.py`, the same table as
+`incidentflow_capabilities`. An unknown tool name is logged once
+(`tool_category_unknown`) and labelled `uncategorized`.
+
 ## Alerting Rules
 
 See: `k8s/monitoring/prometheusrule.yaml`

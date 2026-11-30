@@ -106,6 +106,10 @@ def register_argocd_tools(
         if isinstance(guard, str):
             return structured_guard_error(guard)
         sections = set(include or ())
+        # MCP-014: with include=sync_history the embedded application.history never
+        # returns more entries than the sync_history_limit the caller asked for.
+        if "sync_history" in sections:
+            history_limit = min(history_limit, sync_history_limit)
         try:
             result = await argocd_tools.argocd_get_application(
                 _argocd_client(),

@@ -7,11 +7,13 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
+from incidentflow_mcp import integration_health
 from incidentflow_mcp.auth.context import get_current_auth_context
 from incidentflow_mcp.auth.principal import IncidentFlowPrincipal
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.integrations import IntegrationStatusService, integration_actions
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
+from incidentflow_mcp.tools.categories import CAPABILITY_CATEGORIES, META_TOOL_NAMES
 from incidentflow_mcp.tools.contracts import (
     API_VERSION,
     CONTRACT_VERSION,
@@ -21,100 +23,15 @@ from incidentflow_mcp.tools.contracts import (
     capability_schema_metadata,
 )
 from incidentflow_mcp.tools.output_models import schema_mode_for
-from incidentflow_mcp.tools.registry import get_tool_specs
+from incidentflow_mcp.tools.registry import get_tool_specs, side_effect_profile
 from incidentflow_mcp.version import resolve_service_version
 
 _CAPABILITIES_TOOL_NAME = "incidentflow_capabilities"
 _STATUS_TOOL_NAME = "incidentflow_status"
 _INTEGRATIONS_STATUS_TOOL_NAME = "incidentflow_integrations_status"
-_META_TOOL_NAMES = {
-    _CAPABILITIES_TOOL_NAME,
-    _STATUS_TOOL_NAME,
-    _INTEGRATIONS_STATUS_TOOL_NAME,
-}
+_META_TOOL_NAMES = set(META_TOOL_NAMES)
 _SERVER_DESCRIPTION = "HTTP-based MCP server for IncidentFlow AI-powered incident management."
-_CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    (
-        "kubernetes",
-        "Kubernetes",
-        (
-            "k8s_connection_health",
-            "k8s_overview",
-            "k8s_list_namespaces",
-            "k8s_list_pods",
-            "k8s_inspect_pod",
-            "k8s_get_pod_logs",
-            "k8s_list_events",
-            "k8s_list_deployments",
-            "k8s_workload",
-            "k8s_list_services",
-        ),
-    ),
-    (
-        "argocd",
-        "Argo CD",
-        (
-            "argocd_connection_health",
-            "argocd_list_applications",
-            "argocd_get_application",
-            "argocd_get_application_resources",
-            "argocd_find_recent_deployments",
-            "argocd_analyze_application",
-        ),
-    ),
-    (
-        "grafana_prometheus",
-        "Grafana / Prometheus",
-        (
-            "grafana_connection_health",
-            "grafana_list_dashboards",
-            "grafana_get_dashboard",
-            "grafana_metrics_query",
-            "analyze_dashboard_health",
-            "grafana_get_panel_view",
-        ),
-    ),
-    (
-        "slack_incidents",
-        "Slack / Incidents",
-        (
-            "slack_alerts_list",
-            "slack_alert_thread",
-            "incident_summary",
-            "correlate_alerts",
-            "external_status_check",
-        ),
-    ),
-    (
-        "investigations",
-        "Investigations",
-        (
-            "investigation_list",
-            "investigation_get",
-            "investigation_continue",
-            "investigation_recheck",
-        ),
-    ),
-    (
-        "knowledge",
-        "Knowledge",
-        (
-            "integration_guide",
-            "public_knowledge_search",
-            "private_knowledge_search",
-            "knowledge_get",
-            "knowledge_upsert",
-        ),
-    ),
-    (
-        "logs",
-        "Logs",
-        (
-            "logs_list_sources",
-            "logs_query",
-        ),
-    ),
-)
+_CAPABILITY_CATEGORIES = CAPABILITY_CATEGORIES
 
 
 def _checked_at() -> str:
@@ -130,6 +47,8 @@ def _capability_tool_entry(spec: Any, *, response_mode: str) -> dict[str, Any]:
         "supports_shared_dev_fallback": bool(getattr(spec, "supports_shared_dev_fallback", False)),
         "read_only": read_only,
         "write_memory_only": spec.name == "knowledge_upsert",
+        # What the tool changes (MCP-010); annotations are hints, not authorization.
+        **side_effect_profile(spec),
         # Whether this tool's data schema forbids unknown fields (req #13).
         "schema_mode": schema_mode_for(spec.name),
         # Per-tool schema metadata (req #8): input/output/error schema ids + versions.
@@ -141,6 +60,7 @@ def _capability_tool_entry(spec: Any, *, response_mode: str) -> dict[str, Any]:
             "readOnlyHint": read_only,
             "openWorldHint": bool(spec.annotations.get("openWorldHint")),
             "destructiveHint": bool(spec.annotations.get("destructiveHint")),
+            "idempotentHint": bool(spec.annotations.get("idempotentHint")),
         }
     return entry
 
@@ -213,6 +133,11 @@ def _incidentflow_capabilities_payload(
         1 for spec in operational_specs.values() if spec.annotations.get("readOnlyHint") is True
     )
     write_memory_only_count = sum(1 for name in operational_specs if name == "knowledge_upsert")
+    incidentflow_write_count = sum(
+        1
+        for spec in operational_specs.values()
+        if side_effect_profile(spec)["side_effects"] == "incidentflow_write"
+    )
     total_operational = len(operational_specs)
     strict_count = sum(1 for name in operational_specs if schema_mode_for(name) == "strict")
     permissive_count = total_operational - strict_count
@@ -235,6 +160,7 @@ def _incidentflow_capabilities_payload(
         "total": len(operational_specs),
         "read_only": read_only_count,
         "write_memory_only": write_memory_only_count,
+        "incidentflow_write": incidentflow_write_count,
         "response_mode": resolved_response_mode,
         "category_filter": category,
         "categories": categories,
@@ -361,8 +287,14 @@ async def _incidentflow_integrations_status_payload(
 ) -> dict[str, Any]:
     statuses = await IntegrationStatusService(settings).get_statuses(principal)
     payload: dict[str, Any] = {}
+    workspace_id = str(principal.workspace.id or "")
     for name, status in statuses.items():
         item = status.public_dict()
+        # `status` keeps its meaning (configured/connected). `health` says whether
+        # the integration actually worked for recent tool calls (MCP-009).
+        item["health"] = integration_health.health_for(
+            workspace_id, name, configured=status.status != "not_connected"
+        )
         if status.status == "not_connected":
             item["actions"] = integration_actions(name, settings)
         payload[name] = item

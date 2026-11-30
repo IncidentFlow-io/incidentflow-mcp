@@ -523,3 +523,41 @@ async def test_compact_trimming_prefers_series_with_samples() -> None:
         await grafana_metrics_query(client, datasource_uid="ds", query="up", max_series=1)
     ).model_dump()
     assert queried["series"][0]["metric"] == {"tool": "busy"}
+
+
+def test_panel_queries_follow_the_returned_panels() -> None:
+    """MCP-014: a trimmed dashboard must not list queries for panels it did not return."""
+    from incidentflow_mcp.tools.grafana import limit_panel_queries_to_returned_panels
+
+    payload = {
+        "dashboard": {
+            "panels": [{"id": 1}, {"id": 2}],
+            "panels_returned": 2,
+            "panels_total": 5,
+        },
+        "panel_queries": [
+            {"panel_id": 1, "expr": "a"},
+            {"panel_id": 2, "expr": "b"},
+            {"panel_id": 3, "expr": "c"},
+            {"panel_id": 5, "expr": "d"},
+        ],
+    }
+    limit_panel_queries_to_returned_panels(payload)
+
+    assert [q["panel_id"] for q in payload["panel_queries"]] == [1, 2]
+    assert payload["panel_queries_total"] == 4
+    assert payload["panel_queries_returned"] == 2
+    assert payload["truncated"] is True
+    assert any("panel_limit" in warning for warning in payload["warnings"])
+
+
+def test_panel_queries_untouched_when_all_panels_returned() -> None:
+    from incidentflow_mcp.tools.grafana import limit_panel_queries_to_returned_panels
+
+    payload = {
+        "dashboard": {"panels": [{"id": 1}], "panels_returned": 1, "panels_total": 1},
+        "panel_queries": [{"panel_id": 1, "expr": "a"}, {"panel_id": 9, "expr": "nested"}],
+    }
+    limit_panel_queries_to_returned_panels(payload)
+    assert payload["panel_queries_returned"] == 2
+    assert "truncated" not in payload

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from collections.abc import Callable
 from typing import Annotated, Any
 
@@ -96,6 +97,15 @@ def register_async_tools(
         )
         bearer_token = current_bearer_token()
         if settings.platform_api_base_url and bearer_token:
+            # platform-api incident routes take a UUID: reject malformed ids here
+            # instead of forwarding them for a 422 (MCP-008).
+            try:
+                incident_id = str(uuid.UUID(incident_id.strip()))
+            except ValueError:
+                raise ValueError(
+                    "incident_id must be an IncidentFlow incident UUID such as "
+                    "'3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f'"
+                ) from None
             incidents_client = PlatformIncidentsClient(settings, bearer_token=bearer_token)
             incident = await incidents_client.get(incident_id)
             timeline = (

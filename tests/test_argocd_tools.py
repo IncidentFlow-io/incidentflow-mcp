@@ -213,7 +213,7 @@ async def test_application_compact_mode_trims_nested_history_and_operation_resul
     assert app["history_truncated"] is True
     assert len(app["operation"]["resource_results"]) == 10
     assert app["operation"]["resource_results_truncated"] is True
-    assert "Application history trimmed to 2 entries." in payload["warnings"]
+    assert "application.history trimmed to 2 entries (history_limit)." in payload["warnings"]
 
 
 async def test_application_full_mode_keeps_nested_payload() -> None:

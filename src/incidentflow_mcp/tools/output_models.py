@@ -608,6 +608,8 @@ class LogsQueryOutput(BaseModel):
     truncation: LogsTruncation | None = None
     applied_limits: dict[str, int]
     warnings: list[str] = Field(default_factory=list)
+    # Filters actually sent to the source, including preset additions (MCP-012).
+    applied_filters: dict[str, Any] | None = None
 
 
 TOOL_OUTPUT_MODELS.update(

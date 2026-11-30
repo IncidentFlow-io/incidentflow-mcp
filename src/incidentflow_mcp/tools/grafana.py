@@ -431,6 +431,51 @@ def _analyze_summary_hints(panels: list[dict[str, Any]]) -> list[str]:
     ]
 
 
+def _returned_panel_ids(panels: Any) -> set[int]:
+    ids: set[int] = set()
+    if not isinstance(panels, list):
+        return ids
+    for panel in panels:
+        if isinstance(panel, dict) and isinstance(panel.get("id"), int):
+            ids.add(panel["id"])
+    return ids
+
+
+def limit_panel_queries_to_returned_panels(payload: dict[str, Any]) -> None:
+    """Keep only the queries of panels that panel_limit returned (MCP-014).
+
+    Without this, a trimmed dashboard listed queries for panels it did not
+    return. Counts and a warning make the trimming explicit.
+    """
+
+    queries = payload.get("panel_queries")
+    dashboard = payload.get("dashboard")
+    if not isinstance(queries, list) or not isinstance(dashboard, dict):
+        return
+    returned_ids = _returned_panel_ids(dashboard.get("panels"))
+    total = len(queries)
+    if dashboard.get("panels_total", 0) > dashboard.get("panels_returned", 0):
+        kept = [
+            query
+            for query in queries
+            if not isinstance(query, dict)
+            or query.get("panel_id") is None
+            or query.get("panel_id") in returned_ids
+        ]
+    else:
+        kept = list(queries)
+    payload["panel_queries"] = kept
+    payload["panel_queries_total"] = total
+    payload["panel_queries_returned"] = len(kept)
+    if len(kept) < total:
+        payload["truncated"] = True
+        _append_warning(
+            payload,
+            f"panel_queries limited to the {len(returned_ids)} returned panels "
+            f"({len(kept)} of {total} queries); raise panel_limit for more.",
+        )
+
+
 def _with_panel_view_cardinality(payload: dict[str, Any]) -> dict[str, Any]:
     compact = dict(payload)
     series = compact.get("series")
@@ -439,6 +484,20 @@ def _with_panel_view_cardinality(payload: dict[str, Any]) -> dict[str, Any]:
     if isinstance(series, list):
         compact.setdefault("series_returned", len(series))
         compact.setdefault("series_total", len(series))
+    query = compact.get("query")
+    if isinstance(query, dict) and isinstance(query.get("samplesTotal"), int):
+        # platform-api reports the real pre-downsampling counts (MCP-005).
+        returned_series = len(series) if isinstance(series, list) else 0
+        series_total = query.get("seriesTotal")
+        if isinstance(series_total, int) and series_total >= returned_series:
+            compact["series_total"] = series_total
+        compact.setdefault("samples_total", query["samplesTotal"])
+        compact.setdefault("samples_returned", query.get("samplesReturned", len(data or [])))
+        compact.setdefault(
+            "truncated",
+            bool(query.get("downsampled")) or compact.get("series_total", 0) > returned_series,
+        )
+        return compact
     if isinstance(data, list):
         compact.setdefault("samples_returned", len(data))
         compact.setdefault("samples_total", len(data))

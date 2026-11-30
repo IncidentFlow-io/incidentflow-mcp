@@ -46,24 +46,24 @@
     },
     "investigation_continue": {
       "annotations": {
-        "readOnlyHint": true,
+        "readOnlyHint": false,
         "openWorldHint": false,
         "destructiveHint": false
       },
       "justifications": {
-        "read_only_justification": "This tool queues a scope-preserving read-only evidence pass.",
+        "read_only_justification": "This tool writes only IncidentFlow application data: it stores a new investigation continue pass and timeline event and starts a background read-only evidence job; it does not modify Kubernetes resources, Slack messages, Grafana data, or any external system.",
         "open_world_justification": "This tool is limited to an existing IncidentFlow investigation scope.",
         "destructive_justification": "This tool cannot modify Kubernetes resources or select arbitrary commands."
       }
     },
     "investigation_recheck": {
       "annotations": {
-        "readOnlyHint": true,
+        "readOnlyHint": false,
         "openWorldHint": false,
         "destructiveHint": false
       },
       "justifications": {
-        "read_only_justification": "This tool queues a fresh read-only Kubernetes health snapshot.",
+        "read_only_justification": "This tool writes only IncidentFlow application data: it stores a new investigation recheck pass and timeline event and starts a background read-only evidence job; it does not modify Kubernetes resources, Slack messages, Grafana data, or any external system.",
         "open_world_justification": "This tool is limited to an existing IncidentFlow investigation scope.",
         "destructive_justification": "This tool cannot modify Kubernetes resources or close an investigation."
       }

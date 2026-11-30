@@ -37,6 +37,23 @@ def test_tool_category_uses_runtime_registry_categories() -> None:
     assert tool_category("future_tool") == "uncategorized"
 
 
+def test_every_registered_tool_has_a_metric_category() -> None:
+    """MCP-004: registry and metric labels must not drift (no 'uncategorized')."""
+    from incidentflow_mcp.mcp.registration.meta import registered_tool_metric_rows
+    from incidentflow_mcp.tools.registry import get_tool_specs
+
+    names = [spec.name for spec in get_tool_specs()]
+    assert [name for name in names if tool_category(name) == "uncategorized"] == []
+    # The registry gauge and the request metrics agree on every category.
+    for tool, category, _read_only in registered_tool_metric_rows():
+        assert tool_category(tool) == category
+    for name in ("investigation_list", "logs_list_sources", "logs_query"):
+        assert tool_category(name) != "uncategorized"
+    assert tool_category("grafana_connection_health") == "grafana_prometheus"
+    assert tool_category("investigation_continue") == "investigations"
+    assert tool_category("logs_query") == "logs"
+
+
 def test_known_well_known_routes_are_not_unmatched() -> None:
     assert normalize_route("/.well-known/oauth-protected-resource") == (
         "/.well-known/oauth-protected-resource"

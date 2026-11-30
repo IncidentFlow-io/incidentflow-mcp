@@ -96,7 +96,10 @@ def _compact_application_payload(payload: dict[str, Any], *, history_limit: int)
         app["history_truncated"] = history_truncated
         if history_truncated:
             compact["truncated"] = True
-            _append_warning(compact, f"Application history trimmed to {history_limit} entries.")
+            _append_warning(
+                compact,
+                f"application.history trimmed to {history_limit} entries (history_limit).",
+            )
 
     if "operation" in app:
         app["operation"] = _compact_operation(app["operation"])

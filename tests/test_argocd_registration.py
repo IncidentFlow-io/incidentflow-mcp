@@ -77,3 +77,66 @@ async def test_server_registers_argocd_tools() -> None:
         tools["argocd_analyze_application"].inputSchema["properties"]["history_limit"]["maximum"]
         == 20
     )
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected_history_limit"),
+    [
+        ({"name": "checkout"}, 5),
+        ({"name": "checkout", "include": ["sync_history"], "sync_history_limit": 3}, 3),
+        ({"name": "checkout", "include": ["sync_history"], "sync_history_limit": 50}, 5),
+        (
+            {
+                "name": "checkout",
+                "include": ["sync_history"],
+                "sync_history_limit": 3,
+                "history_limit": 2,
+            },
+            2,
+        ),
+    ],
+)
+async def test_sync_history_limit_also_bounds_the_default_embedded_history(
+    monkeypatch: pytest.MonkeyPatch, arguments: dict, expected_history_limit: int
+) -> None:
+    """MCP-014: sync_history_limit=3 must not return 5 embedded history entries."""
+    from incidentflow_mcp.mcp.context import ToolRegistrationContext
+    from incidentflow_mcp.mcp.registration import argocd as registration
+    from incidentflow_mcp.tools.argocd import ArgoCDOutput
+
+    seen: dict[str, int] = {}
+
+    async def no_guard(self, tool_name: str):
+        return None
+
+    async def fake_get_application(client, *, history_limit: int, **_: object) -> ArgoCDOutput:
+        seen["history_limit"] = history_limit
+        return ArgoCDOutput.model_validate({"application": {"name": "checkout"}})
+
+    async def fake_sync_history(client, *, limit: int, **_: object) -> ArgoCDOutput:
+        seen["sync_history_limit"] = limit
+        return ArgoCDOutput.model_validate({"history": []})
+
+    monkeypatch.setattr(ToolRegistrationContext, "resolve_tool_guard", no_guard)
+    monkeypatch.setattr(registration.argocd_tools, "argocd_get_application", fake_get_application)
+    monkeypatch.setattr(registration.argocd_tools, "argocd_get_sync_history", fake_sync_history)
+    monkeypatch.setattr(registration, "PlatformArgoCDClient", lambda *a, **k: object())
+
+    from incidentflow_mcp.auth.context import (
+        clear_current_auth_context,
+        set_current_auth_context,
+    )
+
+    set_current_auth_context(
+        {"authenticated": True, "auth_method": "oauth", "bearer_token": "t", "workspace_id": "ws"}
+    )
+    try:
+        mcp = create_mcp_server()
+        result = await mcp._tool_manager.call_tool("argocd_get_application", arguments)
+    finally:
+        clear_current_auth_context()
+
+    assert seen.get("history_limit") == expected_history_limit, result

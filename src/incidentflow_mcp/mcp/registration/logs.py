@@ -40,6 +40,38 @@ class LogFilters(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict, max_length=32)
 
 
+# MCP-012: opt-in noise reduction. Ordinary queries are never filtered silently.
+_PROBE_EXCLUDES = ("/healthz", "/livez", "/readyz", "kube-probe/")
+_ERROR_LEVELS = ("error", "fatal", "critical")
+_MAX_TEXT_FILTERS = 5
+LogPreset = Literal["none", "exclude_probes", "app_errors"]
+
+
+def _apply_preset(filters: LogFilters | None, preset: str) -> dict[str, Any]:
+    """Merge a documented preset into the caller's filters; reject an overflow."""
+
+    merged = filters.model_dump() if filters else {}
+    merged.setdefault("contains", [])
+    merged.setdefault("excludes", [])
+    merged.setdefault("levels", [])
+    merged.setdefault("labels", {})
+    if preset in {"exclude_probes", "app_errors"}:
+        excludes = list(merged["excludes"])
+        for term in _PROBE_EXCLUDES:
+            if term not in excludes:
+                excludes.append(term)
+        if len(excludes) > _MAX_TEXT_FILTERS:
+            raise ValueError(
+                f"preset={preset} adds {len(_PROBE_EXCLUDES)} probe excludes; with your "
+                f"excludes that is {len(excludes)} terms, above the limit of "
+                f"{_MAX_TEXT_FILTERS}. Drop some excludes or use preset=none."
+            )
+        merged["excludes"] = excludes
+    if preset == "app_errors" and not merged["levels"]:
+        merged["levels"] = list(_ERROR_LEVELS)
+    return merged
+
+
 _SCOPE_HINT = (
     "Narrow time_range, add scope (namespace, service, workload, pod, container), "
     "or add filters (contains, levels) and query again."
@@ -144,6 +176,7 @@ def register_logs_tools(
         filters: LogFilters | None = None,
         limit: Annotated[int, Field(ge=1, le=500)] = 100,
         direction: Literal["forward", "backward"] = "backward",
+        preset: LogPreset = "none",
     ) -> dict[str, Any]:
         scope_payload = scope.model_dump(exclude_none=True) if scope else {}
         if around is not None and time_range is None:
@@ -159,6 +192,7 @@ def register_logs_tools(
                 "INVALID_ARGUMENT",
                 "Provide either time_range for a search or around for lines near a timestamp.",
             )
+        effective_filters = _apply_preset(filters, preset)
         result = await call(
             "logs_query",
             "query",
@@ -166,9 +200,16 @@ def register_logs_tools(
                 "source_id": source_id,
                 "time_range": time_range.model_dump(mode="json"),
                 "scope": scope_payload,
-                "filters": filters.model_dump() if filters else {},
+                "filters": effective_filters,
                 "limit": limit,
                 "direction": direction,
             },
         )
-        return _with_truncation(result, limit)
+        result = _with_truncation(result, limit)
+        if isinstance(result, dict) and "entries" in result:
+            result["applied_filters"] = {
+                "preset": preset,
+                "scope": scope_payload,
+                **effective_filters,
+            }
+        return result

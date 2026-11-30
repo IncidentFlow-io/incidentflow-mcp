@@ -54,7 +54,7 @@ EXPECTED_TOOL_NAMES = {
 }
 
 # Write tools legitimately set readOnlyHint=False; everything else must be read-only.
-WRITE_TOOL_NAMES = {"knowledge_upsert"}
+WRITE_TOOL_NAMES = {"knowledge_upsert", "investigation_continue", "investigation_recheck"}
 
 REQUIRED_BOOLEAN_ANNOTATIONS = {
     "readOnlyHint",
@@ -203,8 +203,9 @@ async def test_incidentflow_capabilities_returns_canonical_inventory() -> None:
     }
     assert payload["total"] == 38
     assert payload["total"] == len(operational_names)
-    assert payload["read_only"] == 37
+    assert payload["read_only"] == 35
     assert payload["write_memory_only"] == 1
+    assert payload["incidentflow_write"] == 3
     assert "canonical" in payload["summary"]
     assert "authoritative runtime tool list" in payload["summary"]
     assert any("cached docs" in note for note in payload["notes"])
@@ -493,3 +494,31 @@ def test_kubernetes_safety_note_is_short_and_positive() -> None:
     assert "read-only" in _K8S_READ_ONLY_JUSTIFICATION.lower()
     for word in ("exec", "escalate", "delete"):
         assert word not in _K8S_READ_ONLY_JUSTIFICATION
+
+
+def test_side_effect_metadata_matches_actual_behavior() -> None:
+    """MCP-010: persistent IncidentFlow writes are never advertised as read-only."""
+    from incidentflow_mcp.auth.scopes import write_tool_names
+    from incidentflow_mcp.tools.registry import side_effect_profile
+
+    specs = {spec.name: spec for spec in get_tool_specs()}
+    writers = {
+        name
+        for name, spec in specs.items()
+        if side_effect_profile(spec)["side_effects"] == "incidentflow_write"
+    }
+    assert writers == WRITE_TOOL_NAMES
+    for name, spec in specs.items():
+        profile = side_effect_profile(spec)
+        assert profile["mutates_customer_infrastructure"] is False
+        assert profile["side_effects"] not in {
+            "external_infrastructure_mutation",
+            "external_side_effect",
+        }
+        # A writer is never readOnlyHint=true, so it always needs mcp:tools:write.
+        assert (spec.annotations["readOnlyHint"] is False) == (name in writers)
+    assert write_tool_names() == frozenset(WRITE_TOOL_NAMES)
+    for name in ("investigation_continue", "investigation_recheck"):
+        assert specs[name].annotations["idempotentHint"] is False
+        assert "Side effects:" in specs[name].description
+    assert side_effect_profile(specs["knowledge_upsert"])["conditional_write"] is True

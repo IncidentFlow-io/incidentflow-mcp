@@ -222,6 +222,24 @@ class TestToolGuardUnit:
 
         return Request(scope, receive)
 
+    @staticmethod
+    def _tool_app(tool, tool_name: str = "incident_summary"):
+        """Fake MCP app: run the tool in its own task, like the SDK task group."""
+        from incidentflow_mcp.mcp.compatibility.fastmcp_contracts import _error_result
+        from incidentflow_mcp.rate_limit.execution import ToolBudgetExceeded, run_within_budget
+
+        async def call_next(_: Request) -> JSONResponse:
+            async def execute() -> dict:
+                try:
+                    return {"result": await run_within_budget(tool_name, tool)}
+                except ToolBudgetExceeded as exc:
+                    result = _error_result(tool_name, exc.fields, "req_test", record_failure=False)
+                    return {"result": result.model_dump(mode="json", exclude_none=True)}
+
+            return JSONResponse(status_code=200, content=await asyncio.create_task(execute()))
+
+        return call_next
+
     @pytest.mark.asyncio
     async def test_concurrency_limit_enforced(self, rate_limit_store) -> None:
         settings = Settings(
@@ -247,17 +265,17 @@ class TestToolGuardUnit:
         tool_call = MCPToolCall(request_id=1, tool_name="incident_summary")
         request = self._request()
 
-        async def slow_call_next(_: Request) -> JSONResponse:
+        async def slow_tool() -> dict:
             await asyncio.sleep(0.2)
-            return JSONResponse(status_code=200, content={"ok": True})
+            return {"ok": True}
 
-        async def fast_call_next(_: Request) -> JSONResponse:
-            return JSONResponse(status_code=200, content={"ok": True})
+        async def fast_tool() -> dict:
+            return {"ok": True}
 
         first_task = asyncio.create_task(
             guard.guard(
                 request=request,
-                call_next=slow_call_next,
+                call_next=self._tool_app(slow_tool),
                 identity=identity,
                 policy=policy,
                 tool_call=tool_call,
@@ -267,19 +285,21 @@ class TestToolGuardUnit:
 
         second = await guard.guard(
             request=request,
-            call_next=fast_call_next,
+            call_next=self._tool_app(fast_tool),
             identity=identity,
             policy=policy,
             tool_call=MCPToolCall(request_id=2, tool_name="incident_summary"),
         )
-        await first_task
+        first = await first_task
 
         envelope = _guard_envelope(json.loads(second.body.decode("utf-8")))
         assert envelope["error"]["code"] == "RATE_LIMITED"
         assert envelope["error"]["retryable"] is True
         assert envelope["error"]["message"] == "Too many concurrent tool invocations"
         assert envelope["error"]["details"]["reason"] == "concurrency_limit"
-        assert second.headers["Retry-After"] == "1"
+        assert envelope["error"]["details"]["retry_after_seconds"] == 1
+        assert json.loads(first.body.decode("utf-8"))["result"] == {"ok": True}
+        assert rate_limit_store._concurrency == {}
 
     @pytest.mark.asyncio
     async def test_timeout_behavior(self, rate_limit_store) -> None:
@@ -305,13 +325,13 @@ class TestToolGuardUnit:
         policy = resolver.resolve(identity)
         request = self._request()
 
-        async def very_slow(_: Request) -> JSONResponse:
+        async def very_slow() -> dict:
             await asyncio.sleep(2)
-            return JSONResponse(status_code=200, content={"ok": True})
+            return {"ok": True}
 
         result = await guard.guard(
             request=request,
-            call_next=very_slow,
+            call_next=self._tool_app(very_slow),
             identity=identity,
             policy=policy,
             tool_call=MCPToolCall(request_id=9, tool_name="incident_summary"),
@@ -320,7 +340,9 @@ class TestToolGuardUnit:
         envelope = _guard_envelope(json.loads(result.body.decode("utf-8")))
         assert envelope["error"]["code"] == "TIMEOUT"
         assert envelope["error"]["retryable"] is True
-        assert envelope["error"]["message"] == "Tool execution timed out"
+        assert envelope["error"]["message"] == "Tool execution exceeded its configured deadline."
+        assert envelope["error"]["details"]["timeout_seconds"] == 1
+        assert rate_limit_store._concurrency == {}
 
 
 def test_guard_envelope_is_classified_as_rejection_not_tool_failure() -> None:

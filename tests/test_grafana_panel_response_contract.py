@@ -44,3 +44,54 @@ async def test_panel_view_response_wraps_the_payload_once() -> None:
     assert response["data"]["version"] == "1"
     assert response["data"]["panel"]["id"] == 5
     assert "structuredContent" not in response["data"]
+
+
+def test_panel_view_counts_come_from_platform_query_metadata() -> None:
+    """MCP-005: samples_total is the pre-downsampling count, not len(data)."""
+    from incidentflow_mcp.tools.grafana import _with_panel_view_cardinality
+
+    payload = _with_panel_view_cardinality(
+        {
+            "data": [{"timestamp": 1}, {"timestamp": 2}],
+            "series": [{"key": "series_0"}],
+            "warnings": ["target A is an instant query in Grafana; shown over the selected range"],
+            "query": {
+                "mode": "range",
+                "samplesTotal": 60,
+                "samplesReturned": 2,
+                "downsampled": True,
+            },
+        }
+    )
+    assert payload["samples_total"] == 60
+    assert payload["samples_returned"] == 2
+    assert payload["truncated"] is True
+
+    plain = _with_panel_view_cardinality(
+        {
+            "data": [{"timestamp": 1}],
+            "warnings": ["instant"],
+            "query": {"samplesTotal": 1, "samplesReturned": 1, "downsampled": False},
+        }
+    )
+    assert plain["truncated"] is False
+
+
+def test_panel_view_reports_series_truncation_from_platform() -> None:
+    from incidentflow_mcp.tools.grafana import _with_panel_view_cardinality
+
+    payload = _with_panel_view_cardinality(
+        {
+            "data": [{"timestamp": 1}],
+            "series": [{"key": f"series_{i}"} for i in range(20)],
+            "query": {
+                "samplesTotal": 1,
+                "samplesReturned": 1,
+                "downsampled": False,
+                "seriesTotal": 25,
+            },
+        }
+    )
+    assert payload["series_returned"] == 20
+    assert payload["series_total"] == 25
+    assert payload["truncated"] is True

@@ -11,6 +11,12 @@ class CounterLike(Protocol):
     def inc(self, amount: float = 1.0) -> None: ...
 
 
+class GaugeLike(Protocol):
+    def inc(self, amount: float = 1.0) -> None: ...
+
+    def dec(self, amount: float = 1.0) -> None: ...
+
+
 class _FallbackCounter:
     _values: ClassVar[defaultdict[str, float]] = defaultdict(float)
     _lock: ClassVar[Lock] = Lock()
@@ -23,11 +29,19 @@ class _FallbackCounter:
             self._values[self._name] += amount
 
 
+class _FallbackGauge(_FallbackCounter):
+    def dec(self, amount: float = 1.0) -> None:
+        self.inc(-amount)
+
+
 try:
-    from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
+    from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, generate_latest
 
     def _counter(name: str, doc: str) -> CounterLike:
         return Counter(name, doc)
+
+    def _gauge(name: str, doc: str) -> GaugeLike:
+        return Gauge(name, doc)
 
     def render_prometheus_metrics() -> bytes:
         return generate_latest()
@@ -38,6 +52,10 @@ except ImportError:
     def _counter(name: str, doc: str) -> CounterLike:
         del doc
         return _FallbackCounter(name)
+
+    def _gauge(name: str, doc: str) -> GaugeLike:
+        del doc
+        return _FallbackGauge(name)
 
     def render_prometheus_metrics() -> bytes:
         lines = [
@@ -76,4 +94,12 @@ mcp_tool_concurrency_rejections_total = _counter(
 mcp_rate_limit_backend_errors_total = _counter(
     "mcp_rate_limit_backend_errors_total",
     "Total number of Redis/backend errors while evaluating rate limits.",
+)
+mcp_tool_active_executions = _gauge(
+    "mcp_tool_active_executions",
+    "MCP tool executions currently holding a concurrency slot (this process).",
+)
+mcp_tool_cancellations_total = _counter(
+    "mcp_tool_cancellations_total",
+    "MCP tool executions cancelled before completion (client disconnect or shutdown).",
 )
