@@ -105,14 +105,28 @@ class PlatformSlackClient:
         )
         return list(payload.get("channels", []) or [])
 
-    async def resolve_channel(self, channel: str) -> tuple[str, str | None]:
-        normalized = normalize_channel_name(channel)
-        channels = await self.allowed_channels(purpose="alerts")
+    async def _alert_channels(self) -> list[dict[str, Any]]:
+        channels = [
+            item for item in await self.allowed_channels(purpose="alerts") if item.get("id")
+        ]
         if not channels:
             raise PlatformSlackAPIError(
                 "no_enabled_alert_channel_for_workspace",
                 "No Slack alert channel is approved for this workspace.",
             )
+        return channels
+
+    async def approved_alert_channels(self) -> list[tuple[str, str | None]]:
+        """Every enabled alert channel of the workspace as ``(id, name)``."""
+
+        return [
+            (str(item["id"]), str(item.get("name") or "") or None)
+            for item in await self._alert_channels()
+        ]
+
+    async def resolve_channel(self, channel: str) -> tuple[str, str | None]:
+        normalized = normalize_channel_name(channel)
+        channels = await self._alert_channels()
         for item in channels:
             channel_id = str(item.get("id") or "")
             name = str(item.get("name") or "")

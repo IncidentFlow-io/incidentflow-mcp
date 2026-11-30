@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from incidentflow_mcp.platform_api.slack_client import PlatformSlackClient
 from incidentflow_mcp.slack.slack_client import SlackClient, SlackThreadFetchResult
 from incidentflow_mcp.slack.thread_analyzer import (
     ThreadAggregateAnalysis,
@@ -66,6 +67,11 @@ class SlackAlertMessage(BaseModel):
     fingerprint: str | None = None
     first_seen: str | None = None
     last_seen: str | None = None
+    # Alert lifetime as reported by the sender (Alertmanager StartsAt/EndsAt), in
+    # ISO 8601 UTC. first_seen/last_seen are Slack message times; these are when
+    # the condition itself started and ended.
+    started_at: str | None = None
+    ended_at: str | None = None
     occurrences: int = 1
     deduplicated: bool = False
     monitoring_job: str | None = None
@@ -81,11 +87,21 @@ class SlackAlertMessage(BaseModel):
     thread: SlackThreadContext | None = None
 
 
-class SlackAlertsOutput(BaseModel):
+class SlackChannelRef(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     channel_id: str
     channel_name: str | None = None
+
+
+class SlackAlertsOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # First channel read; ``channels`` lists every channel read when the caller
+    # did not name one and several alert channels are approved.
+    channel_id: str
+    channel_name: str | None = None
+    channels: list[SlackChannelRef] = Field(default_factory=list)
     requested_limit: int
     returned: int
     parsed: int = 0
@@ -152,6 +168,108 @@ def _clean_field(value: str | None) -> str | None:
     return cleaned or None
 
 
+def _field_value(value: str | None) -> str | None:
+    """One label value from a ``Key: value`` match.
+
+    Inline templates put several fields on one line, each value in backticks:
+    ``workload: `details-v1` · severity: `warning```. Keep only this field's value.
+    """
+
+    cleaned = _clean_field(value)
+    if cleaned is None:
+        return None
+    cleaned = re.split(r"`|\s+·\s*|\s+\|\s+|,\s+", cleaned, maxsplit=1)[0]
+    return _clean_field(cleaned)
+
+
+def _labelled_value(text: str, *keys: str) -> str | None:
+    """Value of the first ``key: value`` field found, in any common Slack markup.
+
+    Matches ``Cluster: x``, ``*Cluster:* `x```, ``• cluster: x`` and inline
+    ``... · pod: `x` · ...`` forms. Keys are tried in order.
+    """
+
+    for key in keys:
+        match = re.search(
+            # The left boundary excludes "_" so "kube_namespace:" is not "namespace:".
+            rf"(?:^|[\s·|(*•]){re.escape(key)}\*?:\*?[ \t]*([^\n]+)",
+            text,
+            flags=re.IGNORECASE | re.MULTILINE,
+        )
+        value = _field_value(match.group(1)) if match else None
+        if value:
+            return value
+    return None
+
+
+_SUMMARY_SKIP_RE = re.compile(
+    r"^(?:"
+    r"\[?(?:FIRING|RESOLVED|PENDING)\b"  # Alertmanager title
+    r"|\*[^*\n]+\*"  # bold alert name / field label
+    r"|[A-Za-z][\w ]{0,30}\*?:\*?\s"  # "Key: value" field
+    r"|<https?://"  # bare link
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _fallback_summary(text: str) -> str:
+    """First line that reads as a description rather than a header or a field."""
+
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    for line in lines[1:]:
+        if not _SUMMARY_SKIP_RE.match(line):
+            return line[:300]
+    return lines[0][:300]
+
+
+# Severity values seen in Alertmanager/Grafana labels. "warning" is the
+# Prometheus convention and is kept as is, not mapped to another level.
+_KNOWN_SEVERITIES = ("critical", "high", "error", "warning", "medium", "low", "info")
+_SEVERITY_ALIASES = {"warn": "warning", "crit": "critical", "page": "critical"}
+_STATUS_HEADER_RE = re.compile(r"\b(FIRING|RESOLVED|PENDING)\b", re.IGNORECASE)
+# A status word that opens the message, after an optional emoji or bullet:
+# "🔴 FIRING · Name", ":white_check_mark: RESOLVED · Name", "*FIRING* Name".
+_LEADING_STATUS_RE = re.compile(
+    r"^(?::[a-z0-9_+-]+:|[^\w\s])*\s*(FIRING|RESOLVED|PENDING)\b", re.IGNORECASE
+)
+_ALERT_TIME_RE = re.compile(
+    r"(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2})(?:\.\d+)?\s*(Z|[+-]\d{2}:?\d{2})?"
+)
+
+
+def _normalize_severity(value: str | None) -> str | None:
+    if not value:
+        return None
+    normalized = value.strip().lower()
+    normalized = _SEVERITY_ALIASES.get(normalized, normalized)
+    return normalized if normalized in _KNOWN_SEVERITIES else None
+
+
+def _parse_alert_time(value: str | None) -> str | None:
+    """ISO 8601 UTC from Alertmanager times such as ``2026-11-13 15:02:03.662 +0000 UTC``."""
+
+    if not value:
+        return None
+    match = _ALERT_TIME_RE.search(value)
+    if not match:
+        return None
+    date_part, time_part, offset = match.groups()
+    offset = "+00:00" if not offset or offset == "Z" else offset
+    if re.fullmatch(r"[+-]\d{4}", offset):
+        offset = f"{offset[:3]}:{offset[3:]}"
+    try:
+        parsed = datetime.fromisoformat(f"{date_part}T{time_part}{offset}")
+    except ValueError:
+        return None
+    # Alertmanager sends EndsAt "0001-01-01 00:00:00 +0000 UTC" while firing.
+    if parsed.year < 2000:
+        return None
+    return parsed.astimezone(UTC).isoformat()
+
+
 def _is_system_message(message: dict[str, Any]) -> bool:
     subtype = str(message.get("subtype") or "").strip().lower()
     if subtype in {"channel_join", "channel_leave", "bot_add", "bot_remove"}:
@@ -161,19 +279,25 @@ def _is_system_message(message: dict[str, Any]) -> bool:
 
 
 def _infer_severity(text: str) -> str | None:
-    explicit = _first_match(
-        [r"Description:\s*`?([a-z]+)`?\s*-", r"\bseverity:\s*([^\n]+)"],
-        text,
+    explicit = _normalize_severity(
+        _field_value(
+            _first_match(
+                [r"\bseverity\*?:\*?\s*([^\n]+)", r"Description:\s*`?([a-z]+)`?\s*-"],
+                text,
+            )
+        )
     )
-    explicit = _clean_field(explicit)
     if explicit:
-        normalized = explicit.lower()
-        if normalized in {"critical", "high", "medium", "low", "info"}:
-            return normalized
-    haystack = text.lower()
-    for severity in ("critical", "high", "medium", "low", "info"):
-        if re.search(rf"\b{severity}\b", haystack):
-            return severity
+        return explicit
+    # Fall back to label values listed in the alert title, e.g.
+    # "[FIRING:1] InstanceDown kubernetes-pods critical". Only title lines are
+    # searched: free text such as "low-information signal" or "high latency"
+    # is not a severity.
+    title_lines = [line for line in text.lower().splitlines() if _STATUS_HEADER_RE.search(line)]
+    for line in title_lines:
+        for severity in _KNOWN_SEVERITIES:
+            if re.search(rf"(?<![\w-]){severity}(?![\w-])", line):
+                return severity
     return None
 
 
@@ -256,6 +380,12 @@ def _merge_duplicate_alerts(alerts: list[SlackAlertMessage]) -> list[SlackAlertM
             )
             or None
         )
+        # The newest notification describes the current state: a FIRING message
+        # followed by RESOLVED means the alert is resolved now, and a re-fire
+        # after RESOLVED means it is firing again.
+        is_newer = seen_at is not None and (
+            current.last_seen is None or seen_at > current.last_seen
+        )
         if seen_at:
             current.first_seen = min(
                 value for value in [current.first_seen, seen_at] if value is not None
@@ -263,10 +393,14 @@ def _merge_duplicate_alerts(alerts: list[SlackAlertMessage]) -> list[SlackAlertM
             current.last_seen = max(
                 value for value in [current.last_seen, seen_at] if value is not None
             )
-        if alert.status == "firing" or current.status is None:
+        if is_newer and alert.status is not None:
             current.status = alert.status
-        elif alert.status == "resolved" and current.status != "firing":
+            current.started_at = alert.started_at or current.started_at
+            current.ended_at = alert.ended_at if alert.status == "resolved" else None
+        elif current.status is None:
             current.status = alert.status
+        if current.started_at is None:
+            current.started_at = alert.started_at
     return [merged[fingerprint] for fingerprint in order]
 
 
@@ -321,6 +455,12 @@ def _parse_alert_message(
     status_match = re.search(r"\[(FIRING|RESOLVED|PENDING)(?::(\d+))?\]", text, re.IGNORECASE)
     status = status_match.group(1).lower() if status_match else None
     alert_count = int(status_match.group(2)) if status_match and status_match.group(2) else None
+    # Custom templates often lead with "🔴 FIRING · Name" / "✅ RESOLVED · Name"
+    # instead of (or in addition to) Alertmanager's "[FIRING:1]" title.
+    first_line = text.splitlines()[0]
+    header_match = _LEADING_STATUS_RE.match(first_line)
+    if header_match:
+        status = header_match.group(1).lower()
 
     alert_name = None
     if status_match:
@@ -332,9 +472,12 @@ def _parse_alert_message(
             flags=re.I,
         )
         alert_name = title_line.strip(" *") or None
+    elif header_match:
+        # "🔴 FIRING · KubePodCrashLooping" without an Alertmanager title line.
+        alert_name = first_line[header_match.end() :].strip(" *·:-|") or None
     alert_name = alert_name or _first_match([r"^Alert:\s*(.+)$", r"alertname\s*=\s*([^\n]+)"], text)
     alert_name, display_name, alertmanager_url = _clean_alert_title(alert_name)
-    if status_match is None and alert_name is None:
+    if status is None and alert_name is None:
         return None
 
     summary = _first_match(
@@ -347,8 +490,7 @@ def _parse_alert_message(
         text,
     )
     if not summary:
-        lines = [line.strip() for line in text.splitlines() if line.strip()]
-        summary = lines[0][:300] if lines else ""
+        summary = _fallback_summary(text)
 
     ts = str(message.get("ts") or "")
     thread_ts = _thread_ts(message)
@@ -358,33 +500,41 @@ def _parse_alert_message(
     except (TypeError, ValueError):
         pass
 
-    service = _clean_field(_first_match([r"^Service:\s*(.+)$", r"\bjob:\s*([^\n]+)"], text))
+    cluster = _labelled_value(text, "cluster")
+    namespace = _labelled_value(text, "namespace")
+    pod = _labelled_value(text, "pod")
+    container = _labelled_value(text, "container")
+    workload = _labelled_value(text, "workload", "deployment")
+    severity = _infer_severity(text)
+    service = _labelled_value(text, "service", "job")
     if not service and display_name:
+        # Alertmanager's default title lists the group labels after the name
+        # ("InstanceDown kubernetes-pods critical"); the first one is usually the
+        # job. Skip it when it is a value already captured under another label.
         parts = display_name.split()
-        if len(parts) >= 2:
-            service = _clean_field(parts[1])
+        candidate = _field_value(parts[1]) if len(parts) >= 2 else None
+        if candidate and candidate not in {cluster, namespace, pod, workload, severity}:
+            service = candidate
     monitoring_job = (
         service
         if service and re.search(r"\b(kubernetes|prometheus|scrape|pods)\b", service)
         else None
     )
-    cluster = _clean_field(_first_match([r"Cluster:\s*([^,\n]+)", r"\bcluster:\s*([^\n]+)"], text))
-    namespace = _clean_field(
-        _first_match([r"Namespace:\s*([^,\n]+)", r"\bnamespace:\s*([^\n]+)"], text)
+    started_at = _parse_alert_time(_first_match([r"\bStarted\*?:\*?\s*([^\n]+)"], text))
+    ended_at = (
+        _parse_alert_time(_first_match([r"\bEnded\*?:\*?\s*([^\n]+)"], text))
+        if status == "resolved"
+        else None
     )
-    pod = _clean_field(_first_match([r"^Pod:\s*(.+)$", r"\bpod:\s*([^\n]+)"], text))
-    workload = _clean_field(
-        _first_match(
-            [r"^Workload:\s*(.+)$", r"\bdeployment:\s*([^\n]+)", r"\bworkload:\s*([^\n]+)"], text
-        )
-    )
-    severity = _infer_severity(text)
     labels = {
         key: value
         for key, value in {
             "cluster": cluster,
             "namespace": namespace,
             "pod": pod,
+            "container": container,
+            "workload": workload,
+            "severity": severity,
         }.items()
         if value
     }
@@ -414,6 +564,8 @@ def _parse_alert_message(
         namespace=namespace,
         pod=pod,
         severity=severity,
+        started_at=started_at,
+        ended_at=ended_at,
         monitoring_job=monitoring_job,
         workload=workload,
         business_service=None if monitoring_job == service else service,
@@ -436,28 +588,19 @@ def _parse_alert_message(
     return alert
 
 
-async def fetch_slack_alerts(
+async def _channel_alerts(
     *,
-    token: str | None = None,
-    channel: str,
+    client: Any,
+    channel_id: str,
+    channel_name: str | None,
     limit: int,
-    include_raw: bool = False,
-    include_threads: bool = False,
-    thread_mode: ThreadMode = "none",
-    max_thread_replies: int = 20,
-    include_system_messages: bool = False,
-    deduplicate: bool = True,
-    client: Any | None = None,
-) -> SlackAlertsOutput:
-    if client is None:
-        if token is None:
-            raise ValueError("Slack token or platform client is required")
-        client = SlackClient(token)
-    cache: dict[tuple[str, str], SlackThreadContext] = {}
-    channel_id, channel_name = await client.resolve_channel(channel)
+    include_raw: bool,
+    thread_mode: ThreadMode,
+    max_thread_replies: int,
+    include_system_messages: bool,
+    cache: dict[tuple[str, str], SlackThreadContext],
+) -> list[SlackAlertMessage]:
     messages = await client.conversation_history(channel_id=channel_id, limit=limit)
-
-    selected_mode = thread_mode if include_threads else "none"
     alerts: list[SlackAlertMessage] = []
     for message in messages:
         if not include_system_messages and _is_system_message(message):
@@ -482,9 +625,9 @@ async def fetch_slack_alerts(
         if parsed is None:
             continue
 
-        if selected_mode == "metadata":
+        if thread_mode == "metadata":
             parsed.thread = _thread_metadata_from_message(message)
-        elif selected_mode == "full":
+        elif thread_mode == "full":
             parsed.thread = await _fetch_thread_context(
                 client=client,
                 cache=cache,
@@ -495,14 +638,93 @@ async def fetch_slack_alerts(
             )
 
         alerts.append(parsed)
+    return alerts
+
+
+def _message_sort_key(alert: SlackAlertMessage) -> float:
+    try:
+        return float(alert.ts)
+    except ValueError:
+        return 0.0
+
+
+async def _resolve_alert_channels(
+    client: Any, *, channel: str | None, default_channel: str
+) -> list[tuple[str, str | None]]:
+    """Channels to read: the named one, else every approved alert channel.
+
+    With platform-api access the workspace's approved alert channels are the
+    source of truth, so no channel name is assumed. A local bot token has no
+    approval list and falls back to ``default_channel``.
+    """
+
+    if channel and channel.strip():
+        return [await client.resolve_channel(channel)]
+    if isinstance(client, PlatformSlackClient):
+        return await client.approved_alert_channels()
+    return [await client.resolve_channel(default_channel)]
+
+
+async def fetch_slack_alerts(
+    *,
+    token: str | None = None,
+    channel: str | None = None,
+    default_channel: str = "alerts",
+    limit: int,
+    include_raw: bool = False,
+    include_threads: bool = False,
+    thread_mode: ThreadMode = "none",
+    max_thread_replies: int = 20,
+    include_system_messages: bool = False,
+    deduplicate: bool = True,
+    client: Any | None = None,
+) -> SlackAlertsOutput:
+    """Recent alerts from one channel, or from every approved alert channel.
+
+    ``limit`` is the number of recent messages inspected per channel. Alerts
+    from several channels are merged newest first before deduplication, so the
+    newest notification of an alert decides its status.
+    """
+
+    if client is None:
+        if token is None:
+            raise ValueError("Slack token or platform client is required")
+        client = SlackClient(token)
+    channels = await _resolve_alert_channels(
+        client, channel=channel, default_channel=default_channel
+    )
+
+    cache: dict[tuple[str, str], SlackThreadContext] = {}
+    selected_mode: ThreadMode = thread_mode if include_threads else "none"
+    alerts: list[SlackAlertMessage] = []
+    for channel_id, channel_name in channels:
+        alerts.extend(
+            await _channel_alerts(
+                client=client,
+                channel_id=channel_id,
+                channel_name=channel_name,
+                limit=limit,
+                include_raw=include_raw,
+                thread_mode=selected_mode,
+                max_thread_replies=max_thread_replies,
+                include_system_messages=include_system_messages,
+                cache=cache,
+            )
+        )
+    alerts.sort(key=_message_sort_key, reverse=True)
 
     parsed_count = len(alerts)
     if deduplicate:
         alerts = _merge_duplicate_alerts(alerts)
 
+    first_id, first_name = channels[0]
     return SlackAlertsOutput(
-        channel_id=channel_id,
-        channel_name=channel_name,
+        channel_id=first_id,
+        channel_name=first_name,
+        channels=[
+            SlackChannelRef(channel_id=channel_id, channel_name=channel_name)
+            for channel_id, channel_name in channels
+        ],
         requested_limit=limit,
         returned=len(alerts),
         parsed=parsed_count,

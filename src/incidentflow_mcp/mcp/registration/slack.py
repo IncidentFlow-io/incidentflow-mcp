@@ -97,7 +97,6 @@ def register_slack_tools(
             return structured_guard_error(workspace_context_required_error())
 
         try:
-            selected_channel = (channel or ctx.settings.slack_alerts_channel).strip() or "alerts"
             selected_limit = ctx.settings.slack_alerts_default_limit if limit is None else limit
             if selected_limit < 1 or selected_limit > 200:
                 raise ValueError("limit must be between 1 and 200")
@@ -108,7 +107,10 @@ def register_slack_tools(
 
             result = await fetch_slack_alerts(
                 token=token,
-                channel=selected_channel,
+                # No channel: every alert channel approved for the workspace
+                # (platform mode) or SLACK_ALERTS_CHANNEL (local bot token).
+                channel=channel,
+                default_channel=ctx.settings.slack_alerts_channel,
                 limit=selected_limit,
                 include_raw=include_raw,
                 include_threads=include_threads,

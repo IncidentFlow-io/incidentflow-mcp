@@ -328,7 +328,10 @@ class Settings(BaseSettings):
     )
     slack_alerts_channel: str = Field(
         default="alerts",
-        description="Default Slack channel name or ID for alert retrieval.",
+        description=(
+            "Alert channel for a local SLACK_BOT_TOKEN when the caller names none. "
+            "Platform mode ignores it and reads the workspace's approved alert channels."
+        ),
     )
     slack_alerts_default_limit: int = Field(
         default=50,

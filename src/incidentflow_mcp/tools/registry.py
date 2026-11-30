@@ -711,10 +711,12 @@ _TOOL_SPECS: list[ToolSpec] = [
         name="slack_alerts_list",
         title="Review Slack Alerts",
         description=(
-            "Reads recent alert messages from a configured Slack alert channel and parses "
-            "Grafana or Alertmanager-style payloads into structured incident context with "
-            "status, labels, summaries, timestamps, Slack permalinks, stable fingerprints, "
-            "and occurrence counts. Repeated alert notifications are deduplicated by default. "
+            "Reads recent alert messages from the workspace's approved Slack alert channels "
+            "(all of them unless one is named) and parses Grafana or Alertmanager-style "
+            "payloads into structured incident context with status, labels, summaries, "
+            "alert start/end times, Slack permalinks, stable fingerprints, and occurrence "
+            "counts. Repeated notifications are deduplicated by default; status is taken "
+            "from the newest notification, so a resolved alert reads as resolved. "
             f"{_SLACK_READ_ONLY_JUSTIFICATION}"
         ),
         input_schema={
@@ -722,15 +724,17 @@ _TOOL_SPECS: list[ToolSpec] = [
             "properties": {
                 "channel": {
                     "type": "string",
-                    "default": "alerts",
-                    "description": "Slack channel name (#alerts or alerts) or channel ID.",
+                    "description": (
+                        "Slack channel name (#alerts or alerts) or channel ID. Omit to read "
+                        "every alert channel approved for the workspace."
+                    ),
                 },
                 "limit": {
                     "type": "integer",
                     "default": 50,
                     "minimum": 1,
                     "maximum": 200,
-                    "description": "Number of recent channel messages to inspect.",
+                    "description": "Number of recent messages to inspect in each channel read.",
                 },
                 "include_raw": {
                     "type": "boolean",
