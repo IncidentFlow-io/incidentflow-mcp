@@ -9,6 +9,8 @@ from typing import Any, cast
 
 try:
     from redis.asyncio import Redis, from_url
+    from redis.asyncio.retry import Retry
+    from redis.backoff import NoBackoff
     from redis.exceptions import RedisError
 except ImportError:  # pragma: no cover - exercised in dependency-missing envs
     Redis = None  # type: ignore[assignment,misc]
@@ -70,26 +72,22 @@ _ACQUIRE_CONCURRENCY_LUA = """
 local key = KEYS[1]
 local limit = tonumber(ARGV[1])
 local ttl_ms = tonumber(ARGV[2])
-
-local current = tonumber(redis.call('GET', key) or '0')
-if current >= limit then
-  return {0, current}
-end
-
-local next = redis.call('INCR', key)
-redis.call('PEXPIRE', key, ttl_ms)
-return {1, next}
+local lease = ARGV[3]
+local t = redis.call('TIME')
+local now = tonumber(t[1]) * 1000 + math.floor(tonumber(t[2]) / 1000)
+redis.call('ZREMRANGEBYSCORE', key, '-inf', now)
+if redis.call('ZSCORE', key, lease) then return 1 end
+if redis.call('ZCARD', key) >= limit then return 0 end
+redis.call('ZADD', key, now + ttl_ms, lease)
+-- Wait for the longest lease even if replicas have different execution settings.
+local newest = redis.call('ZREVRANGE', key, 0, 0, 'WITHSCORES')
+redis.call('PEXPIREAT', key, tonumber(newest[2]))
+return 1
 """
 
-_RELEASE_CONCURRENCY_LUA = """
-local key = KEYS[1]
-local current = tonumber(redis.call('GET', key) or '0')
-if current <= 1 then
-  redis.call('DEL', key)
-  return 0
-end
-return redis.call('DECR', key)
-"""
+
+class ConcurrencyStoreUnavailable(Exception):
+    """The distributed execution limit could not be enforced."""
 
 
 class RedisRateLimitStore:
@@ -106,7 +104,14 @@ class RedisRateLimitStore:
                 "redis package is required for distributed rate limiting. "
                 "Install dependency: redis>=5.2.1"
             )
-        self._client = from_url(redis_url, encoding="utf-8", decode_responses=True)
+        self._client = from_url(
+            redis_url,
+            encoding="utf-8",
+            decode_responses=True,
+            socket_connect_timeout=1,
+            socket_timeout=1,
+            retry=Retry(NoBackoff(), 0),
+        )
         self._prefix = key_prefix.rstrip(":")
         self._last_backend_error_log_at = 0.0
 
@@ -166,37 +171,32 @@ class RedisRateLimitStore:
         identity_key: str,
         limit: int,
         ttl_ms: int,
+        lease: str,
     ) -> bool:
-        key = self._key("concurrency", scope, identity_key)
+        key = self._key("concurrency-leases", scope, identity_key)
         try:
-            acquired_result = cast(
-                list[Any],
+            return bool(
                 await resolve(
-                    self._client.eval(
-                        _ACQUIRE_CONCURRENCY_LUA,
-                        1,
-                        key,
-                        limit,
-                        ttl_ms,
-                    )
-                ),
+                    self._client.eval(_ACQUIRE_CONCURRENCY_LUA, 1, key, limit, ttl_ms, lease)
+                )
             )
-            return bool(int(acquired_result[0]))
         except RedisError as exc:
-            self._on_backend_error("acquire_concurrency", exc)
-            return True
+            self._on_backend_error("acquire_concurrency", exc, fallback="rejecting execution")
+            raise ConcurrencyStoreUnavailable from exc
 
-    async def release_concurrency(self, *, scope: str, identity_key: str) -> None:
-        key = self._key("concurrency", scope, identity_key)
+    async def release_concurrency(self, *, scope: str, identity_key: str, lease: str) -> None:
+        key = self._key("concurrency-leases", scope, identity_key)
         try:
-            await resolve(self._client.eval(_RELEASE_CONCURRENCY_LUA, 1, key))
+            await resolve(self._client.zrem(key, lease))
         except RedisError as exc:
             self._on_backend_error("release_concurrency", exc)
 
     def _key(self, kind: str, scope: str, identity_key: str) -> str:
         return f"{self._prefix}:{kind}:{scope}:{identity_key}"
 
-    def _on_backend_error(self, operation: str, exc: Exception) -> None:
+    def _on_backend_error(
+        self, operation: str, exc: Exception, *, fallback: str = "failing open"
+    ) -> None:
         mcp_rate_limit_backend_errors_total.inc()
         now = time.monotonic()
         # Avoid log storms during outages while keeping recent signal.
@@ -204,7 +204,8 @@ class RedisRateLimitStore:
             return
         self._last_backend_error_log_at = now
         logger.error(
-            "rate_limit backend unavailable during %s; failing open",
+            "rate_limit backend unavailable during %s; %s",
             operation,
+            fallback,
             exc_info=exc,
         )

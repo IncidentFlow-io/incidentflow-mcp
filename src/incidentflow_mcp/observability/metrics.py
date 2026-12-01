@@ -259,6 +259,17 @@ tool_duration_seconds = Histogram(
     ("tool", "status"),
     buckets=_LATENCY_BUCKETS,
 )
+mcp_output_schema_violations_total = Counter(
+    "incidentflow_mcp_output_schema_violations_total",
+    "MCP responses rejected or observed by the published output contract validator.",
+    ["tool", "mode"],
+)
+mcp_tool_execution_seconds = Histogram(
+    "incidentflow_mcp_tool_execution_seconds",
+    "Time spent executing an admitted MCP tool, excluding admission and response streaming.",
+    ["tool"],
+    buckets=_HTTP_DURATION_BUCKETS,
+)
 kubernetes_tool_cache_duration_seconds = Histogram(
     "incidentflow_mcp_kubernetes_tool_duration_seconds",
     "MCP pod list tool latency in seconds by agent cache outcome.",

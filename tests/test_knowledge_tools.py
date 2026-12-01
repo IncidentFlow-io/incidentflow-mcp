@@ -128,6 +128,11 @@ async def test_upsert_knowledge_sends_document_id() -> None:
             "point_id": "p-3",
             "text_hash": "h-3",
             "type": "knowledge",
+            "document_id": "6a0542d0-7ccb-4733-bdc6-286f7bf9b88f",
+            "ui_id": "f59e4f03-9999-41bf-8f66-69134f7771fb",
+            "entry_id": "f59e4f03-9999-41bf-8f66-69134f7771fb",
+            "persistence_state": "committed",
+            "indexing_state": "indexed",
             "stored": True,
             "operation": "updated",
             "created": False,
@@ -159,6 +164,10 @@ async def test_upsert_knowledge_sends_document_id() -> None:
     assert result["operation"] == "updated"
     assert result["created"] is False
     assert result["updated"] is True
+
+    assert result["entry_id"] == result["ui_id"] == "f59e4f03-9999-41bf-8f66-69134f7771fb"
+    assert result["persistence_state"] == "committed"
+    assert result["indexing_state"] == "indexed"
 
 
 @pytest.mark.asyncio

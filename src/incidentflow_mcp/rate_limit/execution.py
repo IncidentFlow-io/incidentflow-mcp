@@ -18,15 +18,15 @@ cancel scope with the deadline, and releases the slot exactly once in
 Policy
 ------
 * Concurrency: a call that finds every slot taken waits in a short, bounded
-  queue (``queue_timeout_seconds``, at most half of the tool deadline) and polls
+  queue (``queue_timeout_seconds``) and polls
   for a free slot. Only when that wait expires is it rejected (``RATE_LIMITED``,
   ``reason=concurrency_limit``). Clients such as ChatGPT fire several tool calls
   at once; the queue absorbs those bursts instead of failing the third call.
 * Scope: per tool name and per rate-limit bucket (principal, workspace or IP,
   see ``BucketKeyResolver``), so one workspace cannot starve another.
-* Distribution: slots are counted in Redis (shared by all replicas) with a TTL
+* Distribution: leases are held in Redis (shared by all replicas) with a TTL
   of ``timeout + 5s`` (min 60s) as a crash backstop. If Redis is unavailable the
-  store fails open (no concurrency limit) and counts a backend error.
+  tool is rejected because the distributed limit cannot be enforced.
 * Deadline: ``anyio.CancelScope`` cancels the tool coroutine, including any
   in-flight downstream HTTP call. Synchronous tools cannot be interrupted.
 * Client disconnect: the HTTP guard calls :meth:`ToolExecutionBudget.abort`,
@@ -44,6 +44,7 @@ from typing import Any
 
 import anyio
 
+from incidentflow_mcp.observability.metrics import mcp_tool_execution_seconds
 from incidentflow_mcp.observability.tool_events import GUARD_ERROR_SOURCE, record_tool_rejection
 from incidentflow_mcp.rate_limit.metrics import (
     mcp_tool_active_executions,
@@ -54,6 +55,7 @@ from incidentflow_mcp.rate_limit.metrics import (
     mcp_tool_queued_total,
     mcp_tool_timeouts_total,
 )
+from incidentflow_mcp.rate_limit.redis_store import ConcurrencyStoreUnavailable
 from incidentflow_mcp.tools.contracts import ErrorCode
 
 logger = logging.getLogger(__name__)
@@ -73,6 +75,8 @@ class ToolExecutionBudget:
     acquire: Callable[[], Awaitable[bool]]
     release: Callable[[], Awaitable[None]]
     queue_timeout_seconds: float = 0.0
+    acquire_queue: Callable[[], Awaitable[bool]] | None = None
+    release_queue: Callable[[], Awaitable[None]] | None = None
     deadline: float = field(default=0.0)
     consumed: bool = False
     finished: bool = False
@@ -145,25 +149,27 @@ async def _acquire_with_queue(budget: ToolExecutionBudget) -> tuple[bool, float]
     """Take a slot, waiting up to the queue timeout. Returns (acquired, waited_seconds)."""
 
     started = time.monotonic()
-    if await budget.acquire():
-        return True, 0.0
-    max_wait = min(budget.queue_timeout_seconds, budget.remaining_seconds() / 2)
-    if max_wait <= 0:
-        return False, 0.0
-    give_up_at = started + max_wait
-    interval = QUEUE_POLL_INTERVAL_SECONDS
-    mcp_tool_queued_executions.inc()
-    try:
-        while True:
-            now = time.monotonic()
-            if now >= give_up_at or budget.client_disconnected:
-                return False, now - started
-            await anyio.sleep(min(interval, give_up_at - now))
-            if await budget.acquire():
-                return True, time.monotonic() - started
-            interval = min(interval * 1.5, QUEUE_POLL_MAX_INTERVAL_SECONDS)
-    finally:
-        mcp_tool_queued_executions.dec()
+    if budget.queue_timeout_seconds <= 0:
+        return await budget.acquire(), 0.0
+    with anyio.move_on_after(budget.queue_timeout_seconds):
+        if await budget.acquire():
+            return True, 0.0
+        if budget.acquire_queue is not None and not await budget.acquire_queue():
+            return False, 0.0
+        interval = QUEUE_POLL_INTERVAL_SECONDS
+        mcp_tool_queued_executions.inc()
+        try:
+            while True:
+                await anyio.sleep(interval)
+                if await budget.acquire():
+                    return True, time.monotonic() - started
+                interval = min(interval * 1.5, QUEUE_POLL_MAX_INTERVAL_SECONDS)
+        finally:
+            mcp_tool_queued_executions.dec()
+            if budget.release_queue is not None:
+                with anyio.move_on_after(1, shield=True):
+                    await budget.release_queue()
+    return False, time.monotonic() - started
 
 
 def _concurrency_error_fields(limit: int) -> dict[str, Any]:
@@ -210,37 +216,56 @@ async def run_within_budget[T](tool_name: str, run: Callable[[], Awaitable[T]]) 
         return await run()
     budget.consumed = True
 
-    acquired, waited = await _acquire_with_queue(budget)
-    if waited:
-        mcp_tool_queued_total.inc()
-        mcp_tool_queue_wait_seconds_total.inc(waited)
-    if not acquired:
-        budget.finished = True
-        mcp_tool_concurrency_rejections_total.inc()
-        record_tool_rejection(
-            reason="concurrency_limit",
-            error_code="mcp_tool_concurrency_limit",
-            error_type="MCPToolConcurrencyLimit",
-            retryable=True,
-        )
-        logger.warning(
-            "tool_concurrency_rejection policy=%s tool=%s limit=%d queued_ms=%d",
-            budget.policy_name,
-            tool_name,
-            budget.concurrency_limit,
-            round(waited * 1000),
-        )
-        raise ToolBudgetExceeded(_concurrency_error_fields(budget.concurrency_limit))
-
-    mcp_tool_active_executions.inc()
-    scope = anyio.CancelScope(deadline=anyio.current_time() + budget.remaining_seconds())
+    acquired = False
+    scope = anyio.CancelScope()
     budget._cancel_scope = scope
     try:
         with scope:
             if budget.client_disconnected:
                 scope.cancel()
-            result = await run()
-            return result
+                await anyio.lowlevel.checkpoint()
+            try:
+                acquired, waited = await _acquire_with_queue(budget)
+            except ConcurrencyStoreUnavailable as exc:
+                record_tool_rejection(
+                    reason="concurrency_limit",
+                    error_code="mcp_concurrency_backend_unavailable",
+                    error_type="ConcurrencyStoreUnavailable",
+                    retryable=True,
+                )
+                raise ToolBudgetExceeded(
+                    {
+                        "code": ErrorCode.INTEGRATION_UNAVAILABLE,
+                        "message": "Tool admission is temporarily unavailable.",
+                        "retryable": True,
+                        "details": {"source": GUARD_ERROR_SOURCE, "reason": "concurrency_backend"},
+                    }
+                ) from exc
+            if waited:
+                mcp_tool_queued_total.inc()
+                mcp_tool_queue_wait_seconds_total.inc(waited)
+            if not acquired:
+                mcp_tool_concurrency_rejections_total.inc()
+                record_tool_rejection(
+                    reason="concurrency_limit",
+                    error_code="mcp_tool_concurrency_limit",
+                    error_type="MCPToolConcurrencyLimit",
+                    retryable=True,
+                )
+                logger.warning(
+                    "tool_concurrency_rejection policy=%s tool=%s limit=%d queued_ms=%d",
+                    budget.policy_name,
+                    tool_name,
+                    budget.concurrency_limit,
+                    round(waited * 1000),
+                )
+                raise ToolBudgetExceeded(_concurrency_error_fields(budget.concurrency_limit))
+
+            budget.deadline = time.monotonic() + budget.timeout_seconds
+            scope.deadline = anyio.current_time() + budget.timeout_seconds
+            mcp_tool_active_executions.inc()
+            with mcp_tool_execution_seconds.labels(tool=tool_name).time():
+                return await run()
         # Only reached when the scope swallowed its own cancellation.
         if budget.client_disconnected:
             mcp_tool_cancellations_total.inc()
@@ -268,9 +293,10 @@ async def run_within_budget[T](tool_name: str, run: Callable[[], Awaitable[T]]) 
     finally:
         budget.finished = True
         budget._cancel_scope = None
-        mcp_tool_active_executions.dec()
-        with anyio.CancelScope(shield=True):
-            try:
-                await budget.release()
-            except Exception:  # pragma: no cover - store already fails open
-                logger.warning("tool_concurrency_release_failed tool=%s", tool_name)
+        if acquired:
+            mcp_tool_active_executions.dec()
+            with anyio.move_on_after(1, shield=True):
+                try:
+                    await budget.release()
+                except Exception:  # pragma: no cover - store already fails open
+                    logger.warning("tool_concurrency_release_failed tool=%s", tool_name)

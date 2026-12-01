@@ -128,13 +128,17 @@ async def _upsert_doc(
                 "stored": False,
                 "dry_run": True,
                 "validated": bool(result.get("validated")),
+                "persistence_state": "not_written",
+                "indexing_state": "not_indexed",
                 "type": doc_type,
                 "id": external_id,
                 **knowledge_ids(document_id=external_id, ui_id=None, point_id=None),
                 "would_write": result.get("would_write"),
             }
         return {
-            "stored": True,
+            "stored": result.get("stored", True),
+            "persistence_state": result.get("persistence_state"),
+            "indexing_state": result.get("indexing_state"),
             "type": doc_type,
             "id": external_id,
             "title": title,
@@ -143,7 +147,7 @@ async def _upsert_doc(
             "updated": result.get("updated"),
             **knowledge_ids(
                 document_id=str(result.get("document_id") or external_id),
-                ui_id=result.get("entry_id"),
+                ui_id=result.get("ui_id") or result.get("entry_id"),
                 point_id=result.get("point_id"),
             ),
             "text_hash": result.get("text_hash"),

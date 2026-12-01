@@ -76,12 +76,9 @@ def test_version_honors_if_none_match_304(client: TestClient) -> None:
 @pytest.mark.parametrize(
     ("kwargs", "expected"),
     [
-        # No build metadata → falls back to ENVIRONMENT (normalized).
         ({"environment": "development"}, "dev"),
-        # Explicit build environment wins and is normalized to a canonical lane.
-        ({"environment": "production", "mcp_build_environment": "dev"}, "dev"),
-        # Release tag with no explicit build environment → production lane.
-        ({"environment": "development", "mcp_build_tag": "v1.0.0"}, "production"),
+        ({"environment": "production", "mcp_build_environment": "dev"}, "production"),
+        ({"environment": "development", "mcp_build_tag": "v1.0.0"}, "dev"),
     ],
 )
 async def test_http_and_mcp_version_use_same_environment(
@@ -92,7 +89,7 @@ async def test_http_and_mcp_version_use_same_environment(
     from incidentflow_mcp.mcp.server import create_mcp_server
 
     settings = Settings(_env_file=None, redis_url="redis://test-only", **kwargs)
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
     app = FastAPI()
     app.include_router(create_ops_router(settings))

@@ -44,7 +44,7 @@ def _guard_envelope(body: dict) -> dict:
 
 
 def _make_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> TestClient:
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     return TestClient(create_app(), raise_server_exceptions=False)
 
@@ -52,6 +52,8 @@ def _make_client(monkeypatch: pytest.MonkeyPatch, settings: Settings) -> TestCli
 class TestTransportRateLimiting:
     def test_unauthenticated_ip_rate_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
         settings = Settings(
+            host="127.0.0.1",
+            mcp_allow_unauthenticated_local=True,
             _env_file=None,
             incidentflow_pat=None,
             platform_api_base_url=None,
@@ -109,7 +111,7 @@ class TestTransportRateLimiting:
             redis_url="redis://test-only",
             rate_limit_authenticated_per_min=1,
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
         monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
 
         client_one = TestClient(create_app(), raise_server_exceptions=False)

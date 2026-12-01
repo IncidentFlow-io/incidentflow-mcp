@@ -1303,8 +1303,11 @@ def register_kubernetes_tools(
             logs_payload, level=None, contains=None, exclude=None, compact=True
         )
         log_lines = logs_data.get("data") or {}
-        highlighted = log_lines.get("highlighted") or []
         recent_lines = log_lines.get("lines") or []
+        highlighted = [
+            *(log_lines.get("earlier_highlights") or []),
+            *(recent_lines[index] for index in (log_lines.get("highlighted_line_indices") or [])),
+        ]
 
         # Conditionally fetch rollout status if owner is a Deployment/ReplicaSet
         rollout_complete: bool | None = None

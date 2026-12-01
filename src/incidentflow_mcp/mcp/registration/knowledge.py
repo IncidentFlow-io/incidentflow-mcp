@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from pydantic import Field
 
+from incidentflow_mcp.auth.context import get_current_auth_context
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
 from incidentflow_mcp.mcp.entitlements import require_workspace_capability
 from incidentflow_mcp.mcp.errors import structured_tool_exception
@@ -95,7 +96,11 @@ def register_knowledge_tools(
         # checked for an attempted cross-tenant request; it is never selected as
         # the authoritative scope.
         authenticated_workspace_id = current_token_workspace_id()
-        local_default_workspace_id = ctx.settings.mcp_default_workspace_id
+        local_default_workspace_id = (
+            ctx.settings.mcp_default_workspace_id
+            if ctx.settings.runtime_environment() == "dev" and get_current_auth_context() is None
+            else None
+        )
         wid = authenticated_workspace_id or local_default_workspace_id
         if workspace_id and workspace_id != wid:
             raise ValueError("workspace_id does not match the authenticated workspace context")

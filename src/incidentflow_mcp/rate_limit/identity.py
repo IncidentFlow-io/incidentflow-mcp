@@ -35,12 +35,16 @@ class ResolvedIdentity:
         if self.workspace_id and self.user_id:
             return f"workspace:{self.workspace_id}:user:{self.user_id}"
         if self.client_id:
+            if self.workspace_id:
+                return f"workspace:{self.workspace_id}:client:{self.client_id}"
             return f"client:{self.client_id}"
+        if self.workspace_id:
+            return f"workspace:{self.workspace_id}"
         return f"ip:{self.ip_address}"
 
 
 class IdentityResolver:
-    """Resolve identity from auth context, headers, and client network metadata."""
+    """Resolve identity from verified auth context and the socket peer."""
 
     def resolve(self, request: Request) -> ResolvedIdentity:
         auth_ctx = self._auth_context(request)
@@ -48,13 +52,11 @@ class IdentityResolver:
         return ResolvedIdentity(
             authenticated=bool(auth_ctx.get("authenticated", False)),
             ip_address=_client_ip(request),
-            workspace_id=_normalize_value(
-                auth_ctx.get("workspace_id") or request.headers.get("x-workspace-id")
-            ),
-            user_id=_normalize_value(auth_ctx.get("user_id") or request.headers.get("x-user-id")),
-            client_id=_normalize_value(
-                auth_ctx.get("client_id") or request.headers.get("x-client-id")
-            ),
+            workspace_id=_normalize_value(auth_ctx.get("workspace_id")),
+            user_id=_normalize_value(auth_ctx.get("user_id"))
+            if auth_ctx.get("user_verified")
+            else None,
+            client_id=_normalize_value(auth_ctx.get("client_id")),
             # Do not trust x-plan/x-tier request headers. Platform-issued
             # entitlement data may populate auth_context in a future exchange;
             # absent that snapshot we deliberately apply the default policy.
@@ -86,9 +88,6 @@ def _normalize_value(value: object) -> str | None:
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
     if request.client:
         return request.client.host
     return "unknown"

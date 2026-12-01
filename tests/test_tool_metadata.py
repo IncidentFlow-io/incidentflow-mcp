@@ -297,7 +297,7 @@ def test_knowledge_tools_are_the_unified_contract() -> None:
 @pytest.mark.asyncio
 async def test_incidentflow_status_returns_build_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             incidentflow_pat="test-secret-token",
@@ -334,7 +334,9 @@ async def test_incidentflow_status_returns_build_metadata(monkeypatch: pytest.Mo
     assert payload["tag"] == "dev-v1.0.0"
     assert payload["commit"] == "8b2e7f1"
     assert payload["built_at"] == "2026-07-13T12:40:18Z"
-    assert payload["environment"] == "dev"
+    assert payload["environment"] == "production"
+    assert payload["build_environment"] == "dev"
+    assert payload["build_environment_mismatch"] is True
     assert payload["tools"] == {
         "registered": len(EXPECTED_TOOL_NAMES),
         "operational": 38,
@@ -356,7 +358,7 @@ async def test_incidentflow_status_returns_build_metadata(monkeypatch: pytest.Mo
 @pytest.mark.asyncio
 async def test_incidentflow_status_normalizes_prod_tag(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             incidentflow_pat="test-secret-token",

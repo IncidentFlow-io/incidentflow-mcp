@@ -231,7 +231,7 @@ def test_registered_output_schemas_are_precise_per_tool() -> None:
 async def test_incidentflow_status_end_to_end_is_enveloped_and_valid(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("incidentflow_mcp.config._settings", _test_settings())
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", _test_settings())
     mcp = create_mcp_server()
     tools = {t.name: t for t in mcp._tool_manager.list_tools()}
 
@@ -267,7 +267,7 @@ async def test_incidentflow_status_end_to_end_is_enveloped_and_valid(
 async def test_tool_error_sets_is_error_and_canonical_code(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr("incidentflow_mcp.config._settings", _test_settings())
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", _test_settings())
     mcp = create_mcp_server()
 
     # argocd_connection_health with no workspace integration -> guard rejection.
@@ -312,20 +312,17 @@ def test_kubernetes_resource_fields_are_lifted_out_of_nested_data() -> None:
         "error": None,
     }
 
-    flat = flatten_kubernetes_data(agent_result, keep_legacy=False)
+    flat = flatten_kubernetes_data(agent_result)
     assert flat == {
         "command_id": "agc_1",
         "status": "succeeded",  # outer (agent command) status wins
         "error": None,
         "namespaces": [{"name": "redis"}],
         "truncated": False,
-        "data": {"status": "inner"},  # a clashing inner value is kept, not lost
+        "extensions": {"agent_fields": {"status": "inner"}},
     }
 
-    compat = flatten_kubernetes_data(agent_result, keep_legacy=True)
-    assert compat["namespaces"] == [{"name": "redis"}]
-    assert compat["data"] == agent_result["data"]  # deprecated v1 alias
-    assert flatten_kubernetes_data({"status": "x"}, keep_legacy=True) == {"status": "x"}
+    assert flatten_kubernetes_data({"status": "x", "data": None}) == {"status": "x"}
 
 
 def test_unknown_upstream_fields_are_quarantined_not_rejected() -> None:
@@ -344,3 +341,11 @@ def test_unknown_upstream_fields_are_quarantined_not_rejected() -> None:
     jsonschema.Draft202012Validator(build_output_schema("k8s_list_namespaces")).validate(envelope)
     # Tools without an `extensions` field are left untouched.
     assert quarantine_unknown_fields("logs_query", {"x": 1}) == {"x": 1}
+
+
+def test_pod_command_and_pod_status_have_separate_canonical_fields() -> None:
+    from incidentflow_mcp.mcp.compatibility.fastmcp_contracts import flatten_kubernetes_data
+
+    assert flatten_kubernetes_data(
+        {"status": "succeeded", "data": {"status": {"phase": "Running"}}}
+    ) == {"status": "succeeded", "pod_status": {"phase": "Running"}}

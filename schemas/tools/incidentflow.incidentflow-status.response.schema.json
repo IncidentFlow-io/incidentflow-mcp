@@ -27,6 +27,28 @@
       "additionalProperties": false,
       "description": "`mcp_version` \u2014 fully owned, strict.\n\nVersion fields are named distinctly from the envelope (`current_api_version`,\n`contract_version`) so `data` never duplicates `envelope.api_version` /\n`envelope.schema_version` (review #3, #4).",
       "properties": {
+        "build_environment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "build_environment_mismatch": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "built_at": {
           "anyOf": [
             {

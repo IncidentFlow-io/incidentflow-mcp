@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from starlette.types import ASGIApp
 
 from incidentflow_mcp.auth.middleware import BearerAuthMiddleware
+from incidentflow_mcp.auth.repository import get_token_repository
 from incidentflow_mcp.config import Settings, get_settings
 from incidentflow_mcp.http.exception_handlers import register_exception_handlers
 from incidentflow_mcp.http.middleware.request_id import RequestIDMiddleware
@@ -51,7 +52,13 @@ def create_app() -> FastAPI:
     in tests or the CLI runner — never instantiate FastAPI directly.
     """
     settings = get_settings()
-    settings.validate_oauth_discovery()
+    settings.validate_startup(
+        local_tokens_available=settings.runtime_environment() == "dev"
+        and not settings.oauth_validation_enabled()
+        and not settings.managed_token_introspection_enabled()
+        and settings.incidentflow_pat is None
+        and bool(get_token_repository().list_all()),
+    )
     configure_logging(
         settings.log_level,
         settings.library_log_level,
@@ -61,25 +68,13 @@ def create_app() -> FastAPI:
         environment=settings.runtime_environment(),
     )
 
-    if settings.environment == "production" or settings.runtime_environment() == "production":
-        # Production accepts only real, scoped credentials. No bypass flag exists.
-        if settings.incidentflow_pat is not None:
-            raise RuntimeError(
-                "INCIDENTFLOW_PAT is a local-development master token (no scopes, no "
-                "workspace) and is not allowed in production. Use OAuth or API keys."
-            )
-        if (
-            not settings.oauth_validation_enabled()
-            and not settings.managed_token_introspection_enabled()
-        ):
-            raise RuntimeError(
-                "Auth must be configured in production: OAuth validation and/or "
-                "platform-api token introspection (PLATFORM_API_BASE_URL)."
-            )
-
-    if settings.runtime_environment() == "production" and settings.shared_dev_kubernetes_enabled:
-        raise RuntimeError(
-            "Shared development Kubernetes fallback cannot be enabled in production."
+    if settings.build_environment_mismatch():
+        logger.warning(
+            "mcp_build_environment_mismatch",
+            extra={
+                "runtime_environment": settings.runtime_environment(),
+                "build_environment": settings.build_environment(),
+            },
         )
 
     # Create the MCP server once so both the lifespan and the route handler
@@ -101,7 +96,7 @@ def create_app() -> FastAPI:
     configure_tracing(
         service_name=settings.mcp_server_name,
         service_version=resolve_service_version(settings),
-        environment=settings.environment,
+        environment=settings.runtime_environment(),
         otlp_endpoint=settings.observability_otlp_endpoint,
         k8s_namespace=settings.k8s_namespace_name,
         enabled=settings.observability_enabled and settings.observability_tracing_enabled,
@@ -126,7 +121,7 @@ def create_app() -> FastAPI:
                         "platform_api_introspect_path": settings.platform_api_introspect_path,
                     },
                 )
-            elif settings.incidentflow_pat is None:
+            elif settings.mcp_allow_unauthenticated_local:
                 logger.warning(
                     "auth_unprotected",
                     extra={
@@ -170,8 +165,8 @@ def create_app() -> FastAPI:
         description="HTTP-based MCP server for IncidentFlow AI-powered incident management",
         lifespan=_lifespan,
         redirect_slashes=False,
-        docs_url="/docs" if settings.environment != "production" else None,
-        redoc_url="/redoc" if settings.environment != "production" else None,
+        docs_url="/docs" if settings.runtime_environment() != "production" else None,
+        redoc_url="/redoc" if settings.runtime_environment() != "production" else None,
     )
 
     # Instrument FastAPI after app creation but before serving starts.

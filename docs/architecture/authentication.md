@@ -82,22 +82,23 @@ flowchart LR
 
 ## 2. Dual authentication model
 
-The mode is set by `AUTH_MODE` (default `dual`, `config.py:auth_mode`) — "OAuth + PAT fallback enabled simultaneously". The effective mode for logs/metrics is chosen by precedence (`app.py:_auth_mode_label`):
+`AUTH_MODE=dual` (default) accepts configured OAuth and PAT paths.
+`oauth` requires an issuer and JWKS and disables PAT fallback.
+`pat` accepts managed PATs and, in dev, local PATs. Staging and production
+require OAuth or Platform-managed introspection. Both reject static master PATs
+and configured default workspaces. Dev requires authentication unless
+`MCP_ALLOW_UNAUTHENTICATED_LOCAL=true` is set and the server binds to loopback.
 
-```mermaid
-flowchart TD
-    S["Start create_app()"] --> O{"oauth_validation_enabled()?<br/>(issuer AND jwks_url set)"}
-    O -->|yes| L1["auth_mode = oauth_jwt"]
-    O -->|no| M{"managed_token_introspection_enabled()?<br/>(platform_api_base_url set)"}
-    M -->|yes| L2["auth_mode = managed_token_introspection"]
-    M -->|no| P{"incidentflow_pat set?"}
-    P -->|yes| L3["auth_mode = static_pat"]
-    P -->|no| L4["auth_mode = unprotected (warning)"]
-```
+Verified OAuth and managed PAT requests use their authenticated workspace.
+`MCP_DEFAULT_WORKSPACE_ID` and its aliases supply the workspace for a local
+static PAT and trusted in-process dev calls. Missing workspace claims on
+customer requests are rejected. Shared DEV Kubernetes access is dev-only and
+requires the configured agent ID.
 
-**Prod guard (`app.py`):** in `production` the app **fails** at startup when the static `INCIDENTFLOW_PAT` is set, or when neither OAuth validation nor managed introspection is configured. There is no bypass flag. Outside production, no auth means **UNPROTECTED** with a warning log (local dev only).
-
----
+Token exchange requires the existing Platform API URL and dedicated
+`PLATFORM_API_TOKEN_EXCHANGE_API_KEY`. It requests only `incidents:read` and
+`integrations:read`, or a configured subset. MCP checks the source credential's
+MCP scopes separately. The Platform token retains the source identity.
 
 ## 3. Middleware stack
 
@@ -323,7 +324,7 @@ flowchart LR
     PR --> AM["auth_method: oauth|api_token|unknown"]
 ```
 
-- `require_principal` (`auth/principal.py:56`) raises if the context is unauthenticated or has no workspace (neither in the token nor in `MCP_DEFAULT_WORKSPACE_ID`).
+- `require_principal` (`auth/principal.py:56`) requires authenticated context with a workspace set by the credential or local static-PAT middleware.
 - Entry points: `mcp/request_context.py:principal()/bearer_token()/workspace_id()` and `mcp/context.py:principal()` (for the rate-limit guard).
 - `bearer_token()` is **required** for Kubernetes tools (forwarded downstream, scheme A) — otherwise `MissingAuthenticationError`.
 
@@ -422,15 +423,15 @@ flowchart LR
 | `managed_token_introspection_enabled()` | — | `bool(platform_api_base_url)` | enables managed PAT |
 | `platform_api_internal_api_key` | `PLATFORM_API_INTERNAL_TOKEN` / `PLATFORM_API_INTERNAL_API_KEY` | `None` | scheme-B key |
 | `incidentflow_pat` | `INCIDENTFLOW_PAT` | `None` | static dev PAT |
-| `auth_mode` | `AUTH_MODE` | `dual` | OAuth + PAT fallback |
+| `auth_mode` | `AUTH_MODE` | `dual` | `dual`, `oauth`, or `pat` |
 | `platform_api_timeout_seconds` | — | `5.0` | timeout for JWKS/introspect/proxy |
 | `metrics_trusted_cidrs` | `METRICS_TRUSTED_CIDRS` | `127/8,::1,10/8,172.16/12,192.168/16` | `/metrics` access without auth |
 | `openai_domain_verification_path/_token` | — | `None` | OpenAI Apps domain verification |
 
 For OAuth-enabled deployments, configure `OAUTH_EXPECTED_ISSUER`, `OAUTH_JWKS_URL`, `MCP_CANONICAL_RESOURCE`, and `MCP_RESOURCE_METADATA_URL` together. The issuer must be a public HTTPS origin; the resource must equal `{issuer}/mcp`, and the metadata URL must equal `{issuer}/.well-known/oauth-protected-resource`. HTTP is accepted only for a local loopback issuer (`localhost`, `127.0.0.1`, `::1`). Invalid combinations fail MCP startup. Discovery ignores client-supplied `X-Forwarded-Proto` and `X-Forwarded-Host`. If `MCP_CANONICAL_RESOURCE` is explicitly configured while JWT validation is disabled, Protected Resource metadata still publishes that canonical resource and derives its public issuer from the same origin. With neither configured, isolated local development uses the request origin.
 
-The existing Helm values in `infrastructure/helm/incidentflow-mcp/values-dev.yaml` and `values-prod.yaml` already set these URLs to `https://mcp-dev.incidentflow.io` and `https://mcp.incidentflow.io` respectively. The corresponding platform-api Helm values set the same issuer/resource for token issuance. No new Secret or proxy-header trust setting is required. Publish the MCP image through its `incidentflow-mcp/dev-v*` tag workflow; it updates only the dev Helm values, after which Argo CD syncs dev. Verify both metadata paths and the Platform API Authorization Server metadata before attempting `codex mcp login incidentflow-dev` and MCP `tools/list`. Promote to production only after the dev OAuth flow succeeds.
-| `mcp_default_workspace_id` | `INCIDENTFLOW_WORKSPACE_ID` / `MCP_DEFAULT_WORKSPACE_ID` | `None` | default workspace |
+The existing Helm values in `infrastructure/helm/incidentflow-mcp/values-dev.yaml` and `values-prod.yaml` already set these URLs to `https://mcp-dev.incidentflow.io` and `https://mcp.incidentflow.io` respectively. The corresponding platform-api Helm values set the same issuer/resource for token issuance. No additional Secret is required. Pod-direct metrics allowlists use the socket peer. Set `METRICS_TRUSTED_PROXY_CIDRS` only for a scraping proxy whose forwarding chain you control. Publish the MCP image through its `incidentflow-mcp/dev-v*` tag workflow; it updates only the dev Helm values, after which Argo CD syncs dev. Verify both metadata paths and the Platform API Authorization Server metadata before attempting `codex mcp login incidentflow-dev` and MCP `tools/list`. Promote to production only after the dev OAuth flow succeeds.
+| `mcp_default_workspace_id` | `INCIDENTFLOW_WORKSPACE_ID` / `MCP_DEFAULT_WORKSPACE_ID` / `DEFAULT_WORKSPACE_ID` | `None` | local dev workspace |
 
 ---
 
@@ -440,7 +441,7 @@ The existing Helm values in `infrastructure/helm/incidentflow-mcp/values-dev.yam
 
 | # | Observation | Where | Note |
 |---|---|---|---|
-| N-1 | **Dev fail-open**: with no auth configured outside production, `/mcp` is open (warning log). In prod the startup guard refuses to run. | `middleware.py`, `app.py` | intentional for local dev; no production bypass |
+| N-1 | Unauthenticated dev requires explicit opt-in and a loopback connection. | `middleware.py`, `config/validators.py` | Hosted deployments require a credential provider |
 | N-2 | **Local PAT trusts `X-*` headers** for `user_id/email/workspace_name/role/plan`. | `middleware.py:396-408` | dev path; for managed/OAuth the identity comes from the AS |
 | N-3 | **JWKS falls back to the first key** if the `kid` does not match (`key is None and keys`). The signature must still verify — not a bypass, but worth being aware of. | `oauth.py:93-96` | confirm intent for a multi-key JWKS |
 | N-4 | **`_PUBLIC_PATHS` and the routes are kept in sync by hand** — a new route without updating the set defaults to authenticated (fail-closed, which is fine); the reverse is not. | `middleware.py:26-47` | coupling, document it |
@@ -474,4 +475,4 @@ The existing Helm values in `infrastructure/helm/incidentflow-mcp/values-dev.yam
 - `/mcp` mount: `src/incidentflow_mcp/http/routes/mcp_proxy.py`
 - MCP server: `src/incidentflow_mcp/mcp/server.py`
 - Downstream clients: `src/incidentflow_mcp/platform_api/*`, `tools/{knowledge_search,memory,docs}_tools.py`
-- Config: `src/incidentflow_mcp/config.py`
+- Config: `src/incidentflow_mcp/config/`

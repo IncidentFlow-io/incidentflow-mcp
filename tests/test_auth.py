@@ -91,7 +91,7 @@ class TestAuthInvalid:
             platform_api_base_url=None,
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
         monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
 
         async def raise_timeout(**kwargs: object) -> object:
@@ -141,7 +141,7 @@ class TestAuthSuccess:
             environment="test",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
         monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
 
         app = FastAPI()
@@ -170,7 +170,7 @@ class TestAuthSuccess:
             environment="test",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
         monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
 
         app = FastAPI()
@@ -221,7 +221,7 @@ class TestRepoAuth:
             environment="test",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
         repo = InMemoryTokenRepository()
         plaintext, token_id, token_hash = generate_pat()
@@ -254,7 +254,7 @@ class TestRepoAuth:
             environment="test",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
         repo = InMemoryTokenRepository()
         plaintext, token_id, token_hash = generate_pat()
@@ -297,7 +297,7 @@ class TestRepoAuth:
             environment="test",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
         repo = InMemoryTokenRepository()
         plaintext, token_id, token_hash = generate_pat()
@@ -351,7 +351,7 @@ class TestScopeEnforcement:
             environment="test",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
         repo = InMemoryTokenRepository()
         plaintext, token_id, token_hash = generate_pat()

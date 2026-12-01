@@ -260,20 +260,34 @@ def _drop_empty_series(target: dict[str, Any], series: list[Any]) -> list[Any]:
     return with_data
 
 
+def _query_cardinality(payload: dict[str, Any]) -> dict[str, Any]:
+    result = dict(payload)
+    series = result.get("series")
+    if not isinstance(series, list):
+        return result
+    dataset = result.get("dataset") or {}
+    result["series_total"] = dataset.get("source_series", len(series))
+    result["series_returned"] = len(series)
+    result["series_with_samples"] = sum(_has_samples(item) for item in series)
+    if result.get("no_data") is not None or not result.get("warning"):
+        result["no_data"] = not result["series_with_samples"]
+    if result.get("no_data") and not result.get("warning"):
+        result["warning"] = "no numeric samples returned for this query"
+    return result
+
+
 def _compact_query_payload(
     payload: dict[str, Any], *, max_series: int, max_points: int
 ) -> dict[str, Any]:
-    compact = dict(payload)
+    compact = _query_cardinality(payload)
     series = compact.get("series")
     if not isinstance(series, list):
         return compact
 
-    total_series = len(series)
     with_data = _drop_empty_series(compact, series)
     bounded_series, samples_truncated = _trim_samples(with_data[:max_series], max_points=max_points)
     compact["series"] = bounded_series
     compact["series_returned"] = len(bounded_series)
-    compact["series_total"] = compact.get("series_total", total_series)
     if len(with_data) > max_series or samples_truncated:
         compact["truncated"] = True
         reason = f"Metric series trimmed to {max_series} series and {max_points} samples each."
@@ -337,16 +351,8 @@ def _compact_analyze_payload(
     for panel in panels[:panel_limit]:
         if not isinstance(panel, dict):
             continue
-        panel_copy = dict(panel)
-        series = panel_copy.get("series")
-        if isinstance(series, list):
-            with_data = _drop_empty_series(panel_copy, series)
-            panel_copy["series"], series_truncated = _trim_samples(
-                with_data[:max_series], max_points=max_points
-            )
-            panel_copy["series_returned"] = len(panel_copy["series"])
-            panel_copy["series_total"] = len(series)
-            truncated = truncated or len(with_data) > max_series or series_truncated
+        panel_copy = _compact_query_payload(panel, max_series=max_series, max_points=max_points)
+        truncated = truncated or bool(panel_copy.get("truncated"))
         compact_panels.append(panel_copy)
 
     compact["panels"] = compact_panels
@@ -387,7 +393,10 @@ def _sample_span(payload: Any) -> dict[str, Any]:
     def iso(value: float | None) -> str | None:
         if value is None:
             return None
-        return datetime.fromtimestamp(value, tz=UTC).isoformat().replace("+00:00", "Z")
+        try:
+            return datetime.fromtimestamp(value, tz=UTC).isoformat().replace("+00:00", "Z")
+        except (OverflowError, OSError, ValueError):
+            return None
 
     return {"start": iso(first), "end": iso(last), "points": points}
 
@@ -456,12 +465,16 @@ def _analyze_summary_hints(panels: list[dict[str, Any]]) -> list[str]:
         for panel in panels
         if isinstance(panel.get("warning"), str) and panel["warning"].startswith("query failed")
     )
-    with_anomalies = sum(1 for panel in panels if panel.get("anomalies"))
+    with_anomalies = sum(
+        1 for panel in panels if panel.get("anomalies") and not panel.get("no_data")
+    )
+    without_data = sum(panel.get("no_data") is True for panel in panels)
     return [
         f"{len(panels)} panel queries analyzed",
         f"{rejected} rejected by guardrails",
         f"{failed} failed to query",
         f"{with_anomalies} with anomalies flagged",
+        f"{without_data} without numeric samples",
     ]
 
 
@@ -564,7 +577,8 @@ def _with_panel_view_cardinality(payload: dict[str, Any]) -> dict[str, Any]:
         compact.setdefault("samples_returned", query.get("samplesReturned", len(data or [])))
         compact.setdefault(
             "truncated",
-            bool(query.get("downsampled")) or compact.get("series_total", 0) > returned_series,
+            bool(query.get("downsampled"))
+            or query.get("seriesTruncated", compact.get("series_total", 0) > returned_series),
         )
         return compact
     if isinstance(data, list):
@@ -648,7 +662,9 @@ async def grafana_metrics_query(
     payload = await client.query(datasource_uid=datasource_uid, query=query, time=time)
     if response_mode == "compact":
         payload = _compact_query_payload(payload, max_series=max_series, max_points=max_points)
-    return QueryOutput.model_validate(payload)
+    return QueryOutput.model_validate(
+        _query_cardinality(payload) if response_mode == "full" else payload
+    )
 
 
 async def grafana_metrics_query_range(
@@ -668,7 +684,9 @@ async def grafana_metrics_query_range(
     )
     if response_mode == "compact":
         payload = _compact_query_payload(payload, max_series=max_series, max_points=max_points)
-    return QueryOutput.model_validate(payload)
+    return QueryOutput.model_validate(
+        _query_cardinality(payload) if response_mode == "full" else payload
+    )
 
 
 async def analyze_dashboard_health(
@@ -691,6 +709,10 @@ async def analyze_dashboard_health(
         )
     if isinstance(payload, dict):
         payload = dict(payload)
+        if response_mode == "full" and isinstance(payload.get("panels"), list):
+            payload["panels"] = [
+                _query_cardinality(panel) for panel in payload["panels"] if isinstance(panel, dict)
+            ]
         payload["analysis_window"] = _analysis_window(
             upstream,
             payload,

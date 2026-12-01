@@ -37,7 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import incidentflow_mcp.app as app_module
 import incidentflow_mcp.auth.repository as repository
-import incidentflow_mcp.config as config_module
+import incidentflow_mcp.config.settings as config_module
 from incidentflow_mcp.auth.repository import InMemoryTokenRepository
 from incidentflow_mcp.config import Settings
 from tests.conftest import InMemoryRateLimitStore
@@ -52,7 +52,7 @@ def _free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def _build_app(*, concurrency: int, queue: float, timeout: int) -> Any:
+def _build_app(*, concurrency: int, queue: float, max_queued: int, timeout: int) -> Any:
     settings = Settings(
         _env_file=None,
         incidentflow_pat=TOKEN,
@@ -61,9 +61,9 @@ def _build_app(*, concurrency: int, queue: float, timeout: int) -> Any:
         log_level="warning",
         redis_url="redis://load-test",
         tool_timeout_seconds=timeout,
-        tool_timeout_overrides="load_hang=3",
         tool_concurrency_authenticated=concurrency,
         tool_concurrency_queue_timeout_seconds=queue,
+        tool_concurrency_max_queued=max_queued,
         tool_limit_authenticated_per_min=10_000,
         rate_limit_authenticated_per_min=10_000,
         expensive_tools="",
@@ -102,7 +102,6 @@ async def _call(
     client: httpx.AsyncClient,
     request_id: int,
     seconds: float,
-    user: str = "u-1",
     tool: str = "load_probe",
 ) -> dict[str, Any]:
     started = time.perf_counter()
@@ -116,7 +115,6 @@ async def _call(
             "Authorization": f"Bearer {TOKEN}",
             "Accept": "application/json, text/event-stream",
             "x-workspace-id": "ws-1",
-            "x-user-id": user,
         },
         json={
             "jsonrpc": "2.0",
@@ -173,6 +171,7 @@ async def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--concurrency", type=int, default=2)
     parser.add_argument("--queue", type=float, default=5.0)
+    parser.add_argument("--max-queued", type=int, default=8)
     parser.add_argument("--burst", type=int, default=6)
     parser.add_argument("--tool-seconds", type=float, default=1.0)
     args = parser.parse_args()
@@ -183,7 +182,9 @@ async def main() -> None:
 
     import logging
 
-    app = _build_app(concurrency=args.concurrency, queue=args.queue, timeout=30)
+    app = _build_app(
+        concurrency=args.concurrency, queue=args.queue, max_queued=args.max_queued, timeout=3
+    )
     logging.getLogger().setLevel(logging.ERROR)
     for name in ("incidentflow_mcp", "uvicorn", "mcp"):
         logging.getLogger(name).setLevel(logging.ERROR)
@@ -217,12 +218,6 @@ async def main() -> None:
         report.append(summary)
 
         _state["peak"] = 0
-        users = await asyncio.gather(
-            *(_call(client, 3000 + i, args.tool_seconds, user=f"u-{i % 3}") for i in range(6))
-        )
-        report.append(_summary("6 calls from 3 users (isolation)", users))
-
-        _state["peak"] = 0
         keepalive = await _call(client, 5000, 2.5)
         item = _summary("keepalive 2.5s tool, ping=1s", [keepalive])
         item["pings_before_result"] = keepalive["pings"]
@@ -242,7 +237,13 @@ async def main() -> None:
     await serve
     print(
         json.dumps(
-            {"concurrency": args.concurrency, "queue_s": args.queue, "results": report}, indent=2
+            {
+                "concurrency": args.concurrency,
+                "queue_s": args.queue,
+                "max_queued": args.max_queued,
+                "results": report,
+            },
+            indent=2,
         )
     )
 

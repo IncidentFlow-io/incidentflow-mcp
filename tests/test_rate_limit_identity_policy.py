@@ -32,7 +32,7 @@ def _request(*, headers: list[tuple[bytes, bytes]], auth_context: dict | None = 
     return req
 
 
-def test_identity_resolution_prefers_auth_context_then_headers() -> None:
+def test_identity_resolution_uses_verified_context() -> None:
     req = _request(
         headers=[
             (b"x-workspace-id", b"ws-h"),
@@ -44,6 +44,7 @@ def test_identity_resolution_prefers_auth_context_then_headers() -> None:
             "authenticated": True,
             "workspace_id": "ws-auth",
             "user_id": "u-auth",
+            "user_verified": True,
             "client_id": "c-auth",
             "plan": " plan-from-auth ",
         },
@@ -144,3 +145,19 @@ def test_default_policy_resolver_is_authenticated_vs_unauthenticated_only() -> N
     assert p2.name == "default_authenticated"
     assert p2.transport_limit_per_min == 42
     assert p2.tool_limit_per_min == 11
+
+
+def test_unverified_headers_do_not_choose_a_rate_limit_bucket() -> None:
+    req = _request(
+        headers=[
+            (b"x-workspace-id", b"untrusted"),
+            (b"x-user-id", b"untrusted"),
+            (b"x-client-id", b"untrusted"),
+            (b"x-forwarded-for", b"203.0.113.10"),
+        ],
+    )
+    identity = IdentityResolver().resolve(req)
+    assert identity.workspace_id is None
+    assert identity.user_id is None
+    assert identity.client_id is None
+    assert identity.ip_address == "10.0.0.9"

@@ -6,10 +6,9 @@ from dataclasses import dataclass
 from typing import Literal
 
 from incidentflow_mcp.auth.context import AuthContext
-from incidentflow_mcp.config import Settings, get_settings
+from incidentflow_mcp.config import RuntimeEnvironment, Settings, get_settings
 
 AuthMethod = Literal["oauth", "api_token", "unknown"]
-RuntimeEnvironment = Literal["dev", "staging", "production"]
 
 
 @dataclass(frozen=True)
@@ -46,13 +45,6 @@ def _normalize_auth_method(value: object) -> AuthMethod:
     return "unknown"
 
 
-def _normalize_environment(settings: Settings) -> RuntimeEnvironment:
-    raw = settings.runtime_environment()
-    if raw in {"staging", "production"}:
-        return raw  # type: ignore[return-value]
-    return "dev"
-
-
 def require_principal(
     request_context: AuthContext | None,
     *,
@@ -63,9 +55,7 @@ def require_principal(
         raise ValueError("Authenticated MCP request context is required")
 
     selected_settings = settings or get_settings()
-    workspace_id = str(
-        request_context.get("workspace_id") or selected_settings.mcp_default_workspace_id or ""
-    ).strip()
+    workspace_id = str(request_context.get("workspace_id") or "").strip()
     if not workspace_id:
         raise ValueError("MCP request requires an authenticated workspace context")
 
@@ -96,5 +86,5 @@ def require_principal(
             slug=workspace_slug,
             role=workspace_role,
         ),
-        runtime=PrincipalRuntime(environment=_normalize_environment(selected_settings)),
+        runtime=PrincipalRuntime(environment=selected_settings.runtime_environment()),
     )

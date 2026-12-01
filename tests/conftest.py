@@ -25,7 +25,7 @@ class InMemoryRateLimitStore:
 
     def __init__(self) -> None:
         self._buckets: dict[str, tuple[float, float]] = {}
-        self._concurrency: dict[str, int] = {}
+        self._concurrency: dict[str, set[str]] = {}
         self._lock = asyncio.Lock()
 
     async def close(self) -> None:
@@ -71,24 +71,26 @@ class InMemoryRateLimitStore:
         identity_key: str,
         limit: int,
         ttl_ms: int,
+        lease: str,
     ) -> bool:
         del ttl_ms
         key = f"{scope}:{identity_key}"
         async with self._lock:
-            current = self._concurrency.get(key, 0)
-            if current >= limit:
+            current = self._concurrency.get(key, set())
+            if len(current) >= limit and lease not in current:
                 return False
-            self._concurrency[key] = current + 1
+            current.add(lease)
+            self._concurrency[key] = current
             return True
 
-    async def release_concurrency(self, *, scope: str, identity_key: str) -> None:
+    async def release_concurrency(self, *, scope: str, identity_key: str, lease: str) -> None:
         key = f"{scope}:{identity_key}"
         async with self._lock:
-            current = self._concurrency.get(key, 0)
-            if current <= 1:
-                self._concurrency.pop(key, None)
-                return
-            self._concurrency[key] = current - 1
+            current = self._concurrency.get(key)
+            if current is not None:
+                current.discard(lease)
+                if not current:
+                    self._concurrency.pop(key, None)
 
 
 # ---------------------------------------------------------------------------
@@ -153,7 +155,7 @@ def auth_client(
 ) -> TestClient:
     """TestClient with a valid legacy PAT configured (plain-text comparison path)."""
     settings = _settings_with_pat("test-secret-token")
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     _ = rate_limit_store
     # Ensure an empty in-memory repo so the repo path never interferes
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
@@ -167,8 +169,10 @@ def unauth_client(
     rate_limit_store: InMemoryRateLimitStore,
 ) -> TestClient:
     """TestClient with NO PAT and NO repo tokens (unprotected mode)."""
-    settings = _settings_without_pat()
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    settings = _settings_without_pat().model_copy(
+        update={"mcp_allow_unauthenticated_local": True, "host": "127.0.0.1"}
+    )
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     _ = rate_limit_store
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     app = create_app()
@@ -187,7 +191,7 @@ def repo_auth_client(
     INCIDENTFLOW_PAT is intentionally unset — auth must go through the repo.
     """
     settings = _settings_without_pat()
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     _ = rate_limit_store
 
     repo = InMemoryTokenRepository()

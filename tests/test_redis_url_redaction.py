@@ -8,7 +8,7 @@ from incidentflow_mcp.mcp.services import kubernetes_analysis
 
 @pytest.mark.parametrize(
     "redact",
-    [logging_config._redact_sensitive_text, kubernetes_analysis._redact_sensitive_text],
+    [logging_config.redact_sensitive_text, kubernetes_analysis._redact_sensitive_text],
 )
 @pytest.mark.parametrize(
     ("raw", "expected"),

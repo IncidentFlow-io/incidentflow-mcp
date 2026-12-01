@@ -33,16 +33,12 @@ output.
 
 ### Single source of truth for `environment`
 
-The reported runtime lane is resolved in exactly one place —
-`Settings.resolved_environment()` — and normalized to a canonical lane
-(`dev` | `staging` | `production`). Precedence: explicit `MCP_BUILD_ENVIRONMENT`
-→ build-tag prefix (`dev-*` → `dev`, `v*` → `production`) →
-`INCIDENTFLOW_ENV` / `ENVIRONMENT`. `GET /version`, `GET /healthz` and the
-`incidentflow_status` tool all read from this method, so the environment reported over
-HTTP and MCP can never disagree (previously `/version` returned `dev` while
-`incidentflow_status` returned `development`/`prod`).
-`tests/test_schema_endpoints.py::test_http_and_mcp_version_use_same_environment`
-guards the cross-surface equality.
+Runtime uses `INCIDENTFLOW_ENV` before `ENVIRONMENT`, with documented aliases
+normalized to `dev`, `staging` or `production`. Security, async defaults and
+the status endpoints use this same lane. The image's `MCP_BUILD_ENVIRONMENT`
+and release tag are provenance, exposed separately as `build_environment`.
+When the two lanes differ, startup logs a warning and status reports
+`build_environment_mismatch: true`.
 
 ## 2. Change classification
 

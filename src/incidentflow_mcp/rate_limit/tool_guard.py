@@ -12,10 +12,12 @@ import json
 import logging
 import math
 import time
+import uuid
 from collections.abc import AsyncIterator, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
+import anyio
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.responses import Response
@@ -45,6 +47,7 @@ logger = logging.getLogger(__name__)
 class MCPToolCall:
     request_id: object | None
     tool_name: str
+    arguments: dict[str, Any] = field(default_factory=dict)
 
 
 class ToolInvocationGuard:
@@ -98,7 +101,7 @@ class ToolInvocationGuard:
                 retry_after_seconds=_retry_after_seconds(tool_result.reset_after_ms),
             )
 
-        if self._policy_resolver.is_expensive_tool(tool_call.tool_name):
+        if self._policy_resolver.is_expensive_tool(tool_call.tool_name, tool_call.arguments):
             expensive_result = await self._store.take_token(
                 scope=f"tool-expensive:{tool_call.tool_name}",
                 identity_key=tool_key,
@@ -136,22 +139,27 @@ class ToolInvocationGuard:
         concurrency_scope = f"tool-concurrency:{tool_call.tool_name}"
         concurrency_ttl_ms = max(60_000, (timeout_seconds + 5) * 1000)
         store = self._store
-        released = False
+        lease = uuid.uuid4().hex
 
-        async def acquire() -> bool:
-            return await store.acquire_concurrency(
-                scope=concurrency_scope,
-                identity_key=concurrency_key,
-                limit=policy.concurrency_limit,
-                ttl_ms=concurrency_ttl_ms,
-            )
+        queue_scope = f"tool-queue:{tool_call.tool_name}"
 
-        async def release() -> None:
-            nonlocal released
-            if released:
-                return
-            released = True
-            await store.release_concurrency(scope=concurrency_scope, identity_key=concurrency_key)
+        async def release(scope: str) -> None:
+            await store.release_concurrency(scope=scope, identity_key=concurrency_key, lease=lease)
+
+        async def acquire(scope: str, limit: int, ttl_ms: int) -> bool:
+            try:
+                return await store.acquire_concurrency(
+                    scope=scope,
+                    identity_key=concurrency_key,
+                    limit=limit,
+                    ttl_ms=ttl_ms,
+                    lease=lease,
+                )
+            except BaseException:
+                # The Redis command may have succeeded before its response was cancelled.
+                with anyio.move_on_after(1, shield=True):
+                    await release(scope)
+                raise
 
         # The slot and the deadline are enforced where the tool actually runs
         # (see rate_limit.execution): the context is copied into the SDK task.
@@ -160,18 +168,27 @@ class ToolInvocationGuard:
             timeout_seconds=timeout_seconds,
             concurrency_limit=policy.concurrency_limit,
             policy_name=policy.name,
-            acquire=acquire,
-            release=release,
+            acquire=lambda: acquire(
+                concurrency_scope, policy.concurrency_limit, concurrency_ttl_ms
+            ),
+            release=lambda: release(concurrency_scope),
+            acquire_queue=lambda: acquire(
+                queue_scope,
+                policy.concurrency_max_queued,
+                math.ceil((policy.concurrency_queue_timeout_seconds + STREAM_GRACE_SECONDS) * 1000),
+            ),
+            release_queue=lambda: release(queue_scope),
             queue_timeout_seconds=policy.concurrency_queue_timeout_seconds,
         )
         # The HTTP stream gets a short grace period on top of the tool deadline,
         # so the tool's own TIMEOUT envelope normally wins.
-        stream_deadline = budget.deadline + STREAM_GRACE_SECONDS
+        stream_timeout = (
+            policy.concurrency_queue_timeout_seconds + timeout_seconds + STREAM_GRACE_SECONDS
+        )
+        stream_deadline = time.monotonic() + stream_timeout
         token = set_current_budget(budget)
         try:
-            response = await asyncio.wait_for(
-                call_next(request), timeout=timeout_seconds + STREAM_GRACE_SECONDS
-            )
+            response = await asyncio.wait_for(call_next(request), timeout=stream_timeout)
         except TimeoutError:
             budget.abort()
             _record_stream_timeout(policy.name, tool_call.tool_name, timeout_seconds)
@@ -257,8 +274,9 @@ async def _guarded_body(
         if timeout_event is not None and not answered:
             yield timeout_event
     finally:
-        if not answered:
-            on_abandon()
+        # Even a completed stream can carry no terminal response for the budget.
+        # abort() is a no-op after execution has finished.
+        on_abandon()
         close = getattr(iterator, "aclose", None)
         if close is not None:
             try:
@@ -281,7 +299,12 @@ def parse_tool_call_payload(payload: Any) -> MCPToolCall | None:
     if not isinstance(tool_name_raw, str) or not tool_name_raw.strip():
         return None
 
-    return MCPToolCall(request_id=payload.get("id"), tool_name=tool_name_raw.strip())
+    arguments = params.get("arguments")
+    return MCPToolCall(
+        request_id=payload.get("id"),
+        tool_name=tool_name_raw.strip(),
+        arguments=arguments if isinstance(arguments, dict) else {},
+    )
 
 
 def build_transport_rate_limit_headers(

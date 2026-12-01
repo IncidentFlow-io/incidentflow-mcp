@@ -99,7 +99,7 @@ def _validation_errors(exc: ValidationError) -> list[dict[str, Any]]:
             "msg": str(item.get("msg") or "")[:300],
         }
         value = item.get("input")
-        if isinstance(value, (bool, int, float)) or (isinstance(value, str) and len(value) <= 200):
+        if isinstance(value, (bool, int, float)):
             entry["input"] = value
         errors.append(entry)
     return errors

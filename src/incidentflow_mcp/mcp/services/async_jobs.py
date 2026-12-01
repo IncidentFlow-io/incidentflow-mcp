@@ -10,7 +10,9 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from incidentflow_mcp.auth.context import get_current_auth_context
 from incidentflow_mcp.config import Settings
+from incidentflow_mcp.rate_limit.execution import remaining_deadline_seconds
 from incidentflow_mcp.tools.schemas import Alert
 
 logger = logging.getLogger(__name__)
@@ -109,6 +111,9 @@ def resolve_job_workspace_id(
     token_workspace_id_normalized = (
         token_workspace_id.strip() if token_workspace_id is not None else ""
     )
+
+    if get_current_auth_context() is not None and not token_workspace_id_normalized:
+        raise ValueError("workspace_id is required from the authenticated workspace context")
 
     if explicit_workspace_id:
         if token_workspace_id_normalized and explicit_workspace_id != token_workspace_id_normalized:
@@ -491,22 +496,27 @@ async def poll_until_done(
     client: Any,
     job_id: str,
     initial_delay: int,
+    initial_job: dict[str, Any],
     max_wait_seconds: int = 45,
 ) -> dict[str, Any]:
-    await asyncio.sleep(initial_delay)
-    waited = initial_delay
-    while waited < max_wait_seconds:
-        job = await client.get_job(job_id)
-        if str(job.get("status", "")) in TERMINAL_JOB_STATUSES:
-            return job
-        interval = 3
-        if waited + interval > max_wait_seconds:
-            interval = max_wait_seconds - waited
-        if interval <= 0:
-            break
-        await asyncio.sleep(interval)
-        waited += interval
-    return await client.get_job(job_id)
+    # Preserve the job ID if the MCP request runs out of time while polling.
+    # The worker owns the admitted job independently of this request.
+    return_margin = 0.25
+    wait = remaining_deadline_seconds(max_wait_seconds + return_margin) - return_margin
+    job = initial_job
+    deadline = asyncio.timeout(max(0, wait))
+    try:
+        async with deadline:
+            await asyncio.sleep(initial_delay)
+            while True:
+                job = await client.get_job(job_id)
+                if str(job.get("status", "")) in TERMINAL_JOB_STATUSES:
+                    return job
+                await asyncio.sleep(3)
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        return job
 
 
 async def execute_external_status_check(
@@ -542,7 +552,7 @@ async def execute_external_status_check(
                 client=client,
                 job_id=resolved_job_id,
                 initial_delay=settings.platform_api_ai_poll_after_seconds,
-                max_wait_seconds=45,
+                initial_job=job,
             )
         return normalize_polled_external_status_job(
             job_id=resolved_job_id,
@@ -588,7 +598,7 @@ async def execute_external_status_check(
         client=client,
         job_id=job_id,
         initial_delay=settings.platform_api_ai_poll_after_seconds,
-        max_wait_seconds=45,
+        initial_job={"status": "queued", **submitted},
     )
     return normalize_polled_external_status_job(
         job_id=job_id,

@@ -73,7 +73,7 @@ def register_async_tools(
                     client=client,
                     job_id=check_id,
                     initial_delay=settings.platform_api_ai_poll_after_seconds,
-                    max_wait_seconds=45,
+                    initial_job=job,
                 )
             return normalize_polled_incident_summary_job(
                 job_id=check_id,

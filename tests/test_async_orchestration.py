@@ -890,7 +890,7 @@ async def test_k8s_namespace_overview_returns_namespace_error_before_empty_overv
 ) -> None:
     _allow_workspace_entitlements(monkeypatch)
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             environment="development",
@@ -968,7 +968,7 @@ async def test_k8s_analyze_workload_missing_workload_is_not_healthy(
 ) -> None:
     _allow_workspace_entitlements(monkeypatch)
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             environment="development",
@@ -1045,7 +1045,7 @@ async def test_k8s_analyze_workload_missing_workload_is_not_healthy(
     assert payload["severity"] == "warning"
     assert payload["summary"] == "No matching workload found for does-not-exist"
     assert payload["error"]["code"] == "NOT_FOUND"
-    assert payload["data"]["pods_total"] == 0
+    assert payload["pods_total"] == 0
 
 
 def test_compact_log_payload_filters_noise_and_highlights_errors() -> None:
@@ -1071,7 +1071,10 @@ def test_compact_log_payload_filters_noise_and_highlights_errors() -> None:
     )
 
     assert compact["data"]["skipped_debug_lines"] == 1
-    assert compact["data"]["highlighted"] == ["ERROR timeout talking to db"]
+    compact_data = compact["data"]
+    assert [compact_data["lines"][i] for i in compact_data["highlighted_line_indices"]] == [
+        "ERROR timeout talking to db"
+    ]
 
 
 def test_compact_log_payload_count_metadata_matches_returned_lines_after_filtering() -> None:

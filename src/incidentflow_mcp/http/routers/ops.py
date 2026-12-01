@@ -180,7 +180,9 @@ def create_ops_router(settings: Settings) -> APIRouter:
                 "status": "ok",
                 "service": settings.mcp_server_name,
                 "version": resolve_service_version(settings),
-                "environment": settings.resolved_environment(),
+                "environment": settings.runtime_environment(),
+                "build_environment": settings.build_environment(),
+                "build_environment_mismatch": settings.build_environment_mismatch(),
             }
         )
 
@@ -208,14 +210,16 @@ def create_ops_router(settings: Settings) -> APIRouter:
                 "supported_api_versions": list(contracts.SUPPORTED_API_VERSIONS),
                 "supported_schema_versions": list(contracts.SUPPORTED_SCHEMA_VERSIONS),
                 "deprecated_api_versions": list(contracts.DEPRECATED_API_VERSIONS),
-                "environment": settings.resolved_environment(),
+                "environment": settings.runtime_environment(),
+                "build_environment": settings.build_environment(),
+                "build_environment_mismatch": settings.build_environment_mismatch(),
             },
         )
 
     @router.get("/schemas", summary="JSON Schema catalog")
     async def schemas(request: Request) -> Response:
         """Catalog of published JSON Schemas (envelope, error, per-tool responses)."""
-        base = str(request.base_url).rstrip("/")
+        base = _public_oauth_issuer(settings, request)
         return _contract_json(request, contracts.schema_catalog(base_url=base))
 
     @router.get("/schemas/{schema_id}", summary="One JSON Schema by id")

@@ -80,7 +80,7 @@ async def test_incidentflow_auth_status_returns_safe_principal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(_env_file=None, environment="development", redis_url="redis://test-only"),
     )
     _set_context()
@@ -134,7 +134,7 @@ async def test_incidentflow_auth_status_redacts_token_like_client_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(_env_file=None, environment="development", redis_url="redis://test-only"),
     )
     _set_context()
@@ -165,7 +165,7 @@ async def test_incidentflow_auth_status_includes_connected_integrations(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             environment="development",
@@ -212,7 +212,7 @@ async def test_integrations_status_shows_shared_dev_kubernetes_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             environment="development",
@@ -272,7 +272,7 @@ async def test_integrations_status_uses_workspace_platform_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             environment="development",
@@ -350,7 +350,7 @@ async def test_integrations_status_prefers_internal_workspace_status(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             environment="development",
@@ -432,7 +432,7 @@ async def test_grafana_tool_returns_standard_not_connected_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(_env_file=None, environment="development", redis_url="redis://test-only"),
     )
     _set_context()
@@ -473,7 +473,7 @@ async def test_argocd_tool_returns_standard_not_connected_response(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(_env_file=None, environment="development", redis_url="redis://test-only"),
     )
     _set_context()

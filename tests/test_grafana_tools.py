@@ -400,6 +400,7 @@ class TestAnalyze:
             "0 rejected by guardrails",
             "0 failed to query",
             "0 with anomalies flagged",
+            "0 without numeric samples",
         ]
         window = payload["analysis_window"]
         assert window["requested_range"] == {"start": "now-6h", "end": "now"}

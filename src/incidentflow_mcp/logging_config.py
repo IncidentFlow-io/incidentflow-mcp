@@ -53,8 +53,9 @@ def compact_log_fields(**fields: Any) -> dict[str, Any]:
     }
 
 
-def _redact_sensitive_text(value: str) -> str:
+def redact_sensitive_text(value: str) -> str:
     redacted = re.sub(r"(rediss?://)([^:@\s]+:)?([^@\s]+)@", r"\1***@", value)
+    redacted = re.sub(r"(?i)\bBearer [A-Za-z0-9._~+/-]{8,}=*", "Bearer ***", redacted)
     return re.sub(
         r"(?i)\b(password|passwd|pwd|token|secret|api[_-]?key)=([^\s,;]+)",
         r"\1=***",
@@ -64,10 +65,10 @@ def _redact_sensitive_text(value: str) -> str:
 
 class _RedactionFilter(logging.Filter):
     def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = _redact_sensitive_text(str(record.msg))
+        record.msg = redact_sensitive_text(str(record.msg))
         if record.args:
             record.args = tuple(
-                _redact_sensitive_text(item) if isinstance(item, str) else item
+                redact_sensitive_text(item) if isinstance(item, str) else item
                 for item in record.args
             )
         return True
@@ -95,14 +96,14 @@ class _TraceContextFilter(logging.Filter):
 
 def _json_safe(value: object) -> object:
     if isinstance(value, str):
-        return _redact_sensitive_text(value)
+        return redact_sensitive_text(value)
     if value is None or isinstance(value, bool | int | float):
         return value
     if isinstance(value, dict):
         return {str(key): _json_safe(item) for key, item in value.items()}
     if isinstance(value, list | tuple):
         return [_json_safe(item) for item in value]
-    return _redact_sensitive_text(str(value))
+    return redact_sensitive_text(str(value))
 
 
 class _JsonFormatter(logging.Formatter):
@@ -134,7 +135,7 @@ class _JsonFormatter(logging.Formatter):
             "service_version": self._service_version,
             "environment": self._environment,
             "logger": record.name,
-            "event": _redact_sensitive_text(record.getMessage()),
+            "event": redact_sensitive_text(record.getMessage()),
         }
 
         for key, value in record.__dict__.items():
@@ -193,7 +194,7 @@ class _TextFormatter(logging.Formatter):
         if span_id:
             parts.append(f"span_id={span_id}")
 
-        parts.append(_redact_sensitive_text(record.getMessage()))
+        parts.append(redact_sensitive_text(record.getMessage()))
 
         ignored = _STANDARD_LOG_RECORD_KEYS | _IGNORED_EXTRA_KEYS | {"trace_id", "span_id"}
         for key, value in record.__dict__.items():
@@ -202,9 +203,9 @@ class _TextFormatter(logging.Formatter):
             if value is None or value == "" or value == "unknown":
                 continue
             if key == "log_message":
-                parts.append(f"message={_redact_sensitive_text(str(value))}")
+                parts.append(f"message={redact_sensitive_text(str(value))}")
                 continue
-            parts.append(f"{key}={_redact_sensitive_text(str(value))}")
+            parts.append(f"{key}={redact_sensitive_text(str(value))}")
 
         formatted = "  ".join(parts)
         if record.exc_info:
