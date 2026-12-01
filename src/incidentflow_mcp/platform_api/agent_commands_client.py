@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import math
 import time
 from typing import Any, ClassVar
 
@@ -104,6 +105,14 @@ class PlatformAPIAgentCommandsClient:
             if "deployment" in params:
                 span.set_attribute("k8s.deployment.name", str(params["deployment"]))
 
+            # MCP-003: the agent command never outlives the tool's own deadline.
+            # (Imported here: rate_limit imports the tool contracts, which import this module.)
+            from incidentflow_mcp.rate_limit.execution import remaining_deadline_seconds
+
+            if timeout_seconds is not None:
+                timeout_seconds = max(
+                    1, math.floor(remaining_deadline_seconds(float(timeout_seconds)))
+                )
             req_payload: dict[str, Any] = {"action": action, "params": params}
             if timeout_seconds is not None:
                 req_payload["timeout_seconds"] = timeout_seconds
@@ -115,7 +124,7 @@ class PlatformAPIAgentCommandsClient:
             inject_trace_headers(headers)
             try:
                 async with httpx.AsyncClient(
-                    timeout=self._timeout + (timeout_seconds or 0)
+                    timeout=remaining_deadline_seconds(self._timeout + (timeout_seconds or 0))
                 ) as client:
                     response = await client.post(
                         f"{self._base_url}/api/v1/agents/clusters/{cluster_id}/commands",

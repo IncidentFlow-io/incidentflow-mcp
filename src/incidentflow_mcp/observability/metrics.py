@@ -11,6 +11,8 @@ from typing import Any
 
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
+from incidentflow_mcp.tools.categories import category_for_tool
+
 METRICS_CONTENT_TYPE = CONTENT_TYPE_LATEST
 
 _HTTP_DURATION_BUCKETS = (
@@ -214,7 +216,8 @@ mcp_auth_success_total = Counter(
 
 integration_guide_unsafe_template_total = Counter(
     "integration_guide_unsafe_template_total",
-    "Total stale integration-guide templates suppressed because they expose raw registration tokens.",
+    "Total stale integration-guide templates suppressed because they expose raw "
+    "registration tokens.",
 )
 
 mcp_entitlement_snapshot_total = Counter(
@@ -242,53 +245,11 @@ def record_entitlement_guard(*, operation: str, result: str, reason: str) -> Non
     mcp_entitlement_guard_total.labels(operation=operation, result=result, reason=reason).inc()
 
 
-_TOOL_CATEGORY_BY_NAME = {
-    # Meta
-    "incidentflow_capabilities": "meta",
-    "incidentflow_status": "meta",
-    "incidentflow_integrations_status": "meta",
-    # Kubernetes
-    "k8s_connection_health": "kubernetes",
-    "k8s_overview": "kubernetes",
-    "k8s_list_namespaces": "kubernetes",
-    "k8s_list_pods": "kubernetes",
-    "k8s_inspect_pod": "kubernetes",
-    "k8s_get_pod_logs": "kubernetes",
-    "k8s_list_events": "kubernetes",
-    "k8s_list_deployments": "kubernetes",
-    "k8s_workload": "kubernetes",
-    "k8s_list_services": "kubernetes",
-    # Argo CD
-    "argocd_connection_health": "argocd",
-    "argocd_list_applications": "argocd",
-    "argocd_get_application": "argocd",
-    "argocd_get_application_resources": "argocd",
-    "argocd_find_recent_deployments": "argocd",
-    "argocd_analyze_application": "argocd",
-    # Grafana / Prometheus
-    "grafana_list_dashboards": "grafana_prometheus",
-    "grafana_get_dashboard": "grafana_prometheus",
-    "grafana_metrics_query": "grafana_prometheus",
-    "analyze_dashboard_health": "grafana_prometheus",
-    "grafana_get_panel_view": "grafana_prometheus",
-    # Slack / Incidents
-    "slack_alerts_list": "slack_incidents",
-    "slack_alert_thread": "slack_incidents",
-    "incident_summary": "slack_incidents",
-    "correlate_alerts": "slack_incidents",
-    "external_status_check": "slack_incidents",
-    # Knowledge
-    "public_knowledge_search": "knowledge",
-    "private_knowledge_search": "knowledge",
-    "knowledge_get": "knowledge",
-    "knowledge_upsert": "knowledge",
-}
-
-
 def tool_category(tool_name: str) -> str:
+    """Category label for metrics, resolved from the shared capabilities table."""
     if tool_name == "unknown":
         return "unknown"
-    return _TOOL_CATEGORY_BY_NAME.get(tool_name, "uncategorized")
+    return category_for_tool(tool_name)
 
 
 # Clean, low-cardinality latency histograms (service-scoped names, no prefix).

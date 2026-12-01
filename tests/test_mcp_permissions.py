@@ -51,7 +51,21 @@ def test_requirement_follows_jsonrpc_method_and_tool() -> None:
 
 
 def test_write_tools_come_from_registry_annotations() -> None:
-    assert write_tool_names() == {"knowledge_upsert"}
+    assert write_tool_names() == {
+        "knowledge_upsert",
+        "investigation_continue",
+        "investigation_recheck",
+    }
+
+
+def test_investigation_passes_need_the_write_scope() -> None:
+    """MCP-010: a run-only grant cannot queue persistent investigation passes."""
+    for tool in ("investigation_continue", "investigation_recheck"):
+        requirement = requirement_for_payload(_call(tool))
+        assert requirement.scope == SCOPE_TOOLS_WRITE
+        assert decide([SCOPE_TOOLS_RUN], requirement) == "deny"
+        assert decide([SCOPE_TOOLS_WRITE], requirement) == "allow"
+    assert requirement_for_payload(_call("investigation_get")).scope == SCOPE_TOOLS_RUN
 
 
 def test_scope_hierarchy() -> None:

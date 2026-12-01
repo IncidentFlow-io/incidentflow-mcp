@@ -129,8 +129,17 @@ def schema_id_for_tool(tool_name: str) -> str:
 
 # --- runtime envelope builders ---------------------------------------------
 def generate_request_id() -> str:
-    """Generate a request id with the ``req_`` prefix."""
+    """Request id with the ``req_`` prefix.
 
+    Inside an HTTP request it is ``req_<X-Request-ID>``, so the envelope, the
+    ``x-request-id`` response header and the logs correlate; otherwise random.
+    """
+
+    from incidentflow_mcp.http.middleware.request_id import current_http_request_id
+
+    http_request_id = current_http_request_id()
+    if http_request_id:
+        return f"req_{http_request_id}"
     return f"req_{uuid.uuid4().hex[:24]}"
 
 

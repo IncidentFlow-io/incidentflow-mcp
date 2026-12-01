@@ -108,7 +108,7 @@ class SlackClient:
             if not cursor:
                 break
 
-        raise RuntimeError(f"slack_channel_not_found:{channel}")
+        raise SlackAPIError(method="conversations.list", error="channel_not_found")
 
     async def conversation_history(self, *, channel_id: str, limit: int) -> list[dict[str, Any]]:
         data = await self.api_get(

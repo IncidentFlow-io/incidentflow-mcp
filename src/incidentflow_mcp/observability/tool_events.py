@@ -9,7 +9,9 @@ from typing import Any
 # or transport limiter (not by a tool). Observability keeps classifying them as
 # rejections instead of tool failures.
 GUARD_ERROR_SOURCE = "mcp_guard"
-GUARD_REJECTION_REASONS = frozenset({"rate_limited", "concurrency_limit", "timeout"})
+GUARD_REJECTION_REASONS = frozenset(
+    {"rate_limited", "concurrency_limit", "timeout", "client_cancelled"}
+)
 
 _tool_event_context: ContextVar[dict[str, Any] | None] = ContextVar(
     "mcp_tool_event_context",

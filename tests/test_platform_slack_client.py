@@ -109,8 +109,9 @@ async def test_resolve_channel_requires_enabled_alert_channel(
 
     monkeypatch.setattr(client, "allowed_channels", allowed_channels)
 
-    with pytest.raises(RuntimeError, match="no_enabled_alert_channel_for_workspace"):
+    with pytest.raises(PlatformSlackAPIError) as exc_info:
         await client.resolve_channel("alerts")
+    assert exc_info.value.code == "no_enabled_alert_channel_for_workspace"
 
 
 @pytest.mark.asyncio
@@ -125,8 +126,11 @@ async def test_resolve_channel_rejects_channel_outside_allowlist(
 
     monkeypatch.setattr(client, "allowed_channels", allowed_channels)
 
-    with pytest.raises(RuntimeError, match="slack_channel_not_in_allowlist:ops"):
+    with pytest.raises(PlatformSlackAPIError) as exc_info:
         await client.resolve_channel("ops")
+    assert exc_info.value.code == "slack_channel_not_in_allowlist"
+    assert exc_info.value.details["requested_channel"] == "ops"
+    assert exc_info.value.details["approved_channels"] == ["alerts"]
 
 
 @pytest.mark.asyncio
@@ -142,3 +146,81 @@ async def test_resolve_channel_accepts_allowed_channel_name(
     monkeypatch.setattr(client, "allowed_channels", allowed_channels)
 
     assert await client.resolve_channel("#alerts") == ("C_ALLOWED", "alerts")
+
+
+@pytest.mark.parametrize(
+    ("upstream", "granular", "code", "retryable"),
+    [
+        ("slack_channel_not_found", "SLACK_CHANNEL_NOT_FOUND", "INTEGRATION_UNAVAILABLE", False),
+        (
+            "slack_channel_not_in_allowlist",
+            "SLACK_CHANNEL_NOT_APPROVED",
+            "PERMISSION_DENIED",
+            False,
+        ),
+        ("slack_bot_not_in_channel", "SLACK_BOT_NOT_IN_CHANNEL", "INTEGRATION_UNAVAILABLE", False),
+        ("slack_token_missing_scope", "SLACK_MISSING_SCOPE", "INTEGRATION_UNAVAILABLE", False),
+        ("slack_auth_expired", "SLACK_AUTH_EXPIRED", "INTEGRATION_UNAVAILABLE", False),
+        ("slack_rate_limited", "SLACK_RATE_LIMITED", "RATE_LIMITED", True),
+        ("slack_channel_id_invalid", "SLACK_CHANNEL_ID_INVALID", "INVALID_ARGUMENT", False),
+    ],
+)
+def test_slack_errors_keep_canonical_code_and_add_granular_detail(
+    upstream: str, granular: str, code: str, retryable: bool
+) -> None:
+    """MCP-001: granular Slack code in error.details, canonical code at the top."""
+    from incidentflow_mcp.mcp.errors import tool_error_fields
+    from incidentflow_mcp.mcp.services.slack_access import slack_tool_error
+
+    fields = tool_error_fields(
+        slack_tool_error(
+            PlatformSlackAPIError(
+                upstream,
+                "message",
+                details={"action": "x", "bot_token": "xoxb-secret"},
+                retry_after_seconds=5 if retryable else None,
+            )
+        )
+    )
+
+    assert fields["code"] == code
+    assert fields["retryable"] is retryable
+    assert fields["details"]["slack_error_code"] == granular
+    assert fields["details"]["upstream_code"] == upstream
+    assert fields["details"]["integration"] == "slack"
+    assert fields["details"]["remediation"]
+    assert "bot_token" not in fields["details"]
+    if retryable:
+        assert fields["details"]["retry_after_seconds"] == 5
+
+
+def test_platform_error_details_and_retry_after_are_preserved() -> None:
+    client = _client()
+    response = httpx.Response(
+        429,
+        headers={"Retry-After": "7"},
+        json={
+            "code": "slack_rate_limited",
+            "message": "Slack rate limited IncidentFlow. Retry later.",
+            "details": {"retry_after_seconds": 7},
+        },
+        request=httpx.Request("POST", "https://platform.example/internal/integrations/slack"),
+    )
+
+    with pytest.raises(PlatformSlackAPIError) as exc_info:
+        client._raise_for_platform_error(response)
+
+    assert exc_info.value.retry_after_seconds == 7
+    assert exc_info.value.details == {"retry_after_seconds": 7}
+
+
+def test_local_slack_channel_lookup_failure_is_structured() -> None:
+    from incidentflow_mcp.mcp.errors import tool_error_fields
+    from incidentflow_mcp.mcp.services.slack_access import slack_tool_error
+    from incidentflow_mcp.slack.slack_client import SlackAPIError
+
+    fields = tool_error_fields(
+        slack_tool_error(SlackAPIError(method="conversations.history", error="not_in_channel"))
+    )
+    assert fields["code"] == "INTEGRATION_UNAVAILABLE"
+    assert fields["details"]["slack_error_code"] == "SLACK_BOT_NOT_IN_CHANNEL"

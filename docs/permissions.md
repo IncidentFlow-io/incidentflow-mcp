@@ -42,12 +42,21 @@ mcp:tools:write  ⇒  mcp:tools:run  ⇒  mcp:read
 |---|---|---|---|
 | `mcp:read` | Read MCP data | `initialize`, `ping`, `tools/list`, `resources/*`, `prompts/*`, the SSE `GET /mcp` stream | `tools/call` |
 | `mcp:tools:run` | Run MCP tools | everything in `mcp:read`, plus `tools/call` for read-only tools: Kubernetes, Grafana, Logs, Argo CD, Slack, knowledge search, investigations, guides | tools that change data |
-| `mcp:tools:write` | Run MCP write tools | everything in `mcp:tools:run`, plus tools that change data: `knowledge_upsert` | — |
+| `mcp:tools:write` | Run MCP write tools | everything in `mcp:tools:run`, plus tools that change IncidentFlow data: `knowledge_upsert`, `investigation_continue`, `investigation_recheck` | — |
 
 Which tools are "write" is not a hand-kept list: it is every tool whose
 `readOnlyHint` is false in `src/incidentflow_mcp/tools/registry.py`.
-`investigation_continue` and `investigation_recheck` queue an investigation
-pass but are annotated read-only, so `mcp:tools:run` covers them.
+`investigation_continue` and `investigation_recheck` store a new investigation
+pass and timeline event and start a background job, so they are write tools
+(`readOnlyHint: false`, `idempotentHint: false`) and need `mcp:tools:write`.
+platform-api also refuses them for the viewer role and for service principals.
+Until 2026-11-30 they were annotated read-only; clients that hold only
+`mcp:tools:run` must re-authorize to keep using them.
+
+No tool changes customer infrastructure. `incidentflow_capabilities` reports
+each tool's `side_effects` (`read_customer_infrastructure`,
+`read_incidentflow_data` or `incidentflow_write`) with a short note; annotations
+are hints for clients, and every permission is enforced on the server.
 
 A credential that is valid but lacks the permission gets **HTTP 403**:
 

@@ -1,7 +1,6 @@
-"""The tool guard must cover the whole SSE response, not only time-to-headers.
+"""End-to-end: the tool guard over a real Streamable HTTP ``tools/call``.
 
-MCP Streamable HTTP answers ``tools/call`` with ``text/event-stream``; Starlette's
-``call_next`` returns once headers are sent, while the tool keeps running.
+Unit coverage of the execution budget lives in ``test_tool_execution_budget.py``.
 """
 
 from __future__ import annotations
@@ -97,76 +96,18 @@ def _envelope(body: bytes) -> dict:
     return json.loads(body)["result"]["structuredContent"]
 
 
-async def test_concurrency_slot_is_held_until_the_sse_body_finishes(rate_limit_store) -> None:
-    guard, policy = _guard(rate_limit_store, concurrency=1)
+def _add_hardened_tool(app, fn, name: str) -> None:
+    """Register a test tool with the same execution wrapper as production tools."""
+    from types import MethodType
 
-    first = await _call(guard, policy, _sse(_RESULT_EVENT))
-    # Headers are out but the body has not been relayed: the tool is still running.
-    rejected = await _call(guard, policy, _sse(_RESULT_EVENT), request_id=2)
-    assert _envelope(rejected.body)["error"]["details"]["reason"] == "concurrency_limit"
+    from incidentflow_mcp.mcp.compatibility.fastmcp_contracts import (
+        run_tool_with_structured_errors,
+    )
 
-    assert await _drain(first) == _RESULT_EVENT
-    after = await _call(guard, policy, _sse(_RESULT_EVENT), request_id=3)
-    assert await _drain(after) == _RESULT_EVENT
-
-
-async def test_deadline_applies_to_the_sse_body_and_emits_timeout_envelope(
-    rate_limit_store,
-) -> None:
-    guard, policy = _guard(rate_limit_store, timeout_seconds=1)
-
-    response = await _call(guard, policy, _sse(_RESULT_EVENT, delay=1.5))
-    body = await _drain(response)
-
-    assert body.startswith(b"event: message\ndata: ")
-    message = json.loads(body.split(b"data: ", 1)[1])
-    assert message["id"] == 1
-    envelope = message["result"]["structuredContent"]
-    assert envelope["error"]["code"] == "TIMEOUT"
-    assert envelope["error"]["retryable"] is True
-    assert envelope["error"]["details"]["source"] == "mcp_guard"
-    # The slot was released after the timeout.
-    follow_up = await _call(guard, policy, _sse(_RESULT_EVENT), request_id=2)
-    assert await _drain(follow_up) == _RESULT_EVENT
-
-
-async def test_no_timeout_event_after_the_response_was_relayed(rate_limit_store) -> None:
-    guard, policy = _guard(rate_limit_store, timeout_seconds=1)
-
-    async def call_next(_: Request) -> StreamingResponse:
-        async def body():
-            yield _RESULT_EVENT
-            await asyncio.sleep(1.5)
-            yield b": trailing keepalive\n\n"
-
-        return StreamingResponse(body(), media_type="text/event-stream")
-
-    response = await _call(guard, policy, call_next)
-    assert await _drain(response) == _RESULT_EVENT
-
-
-async def test_client_disconnect_releases_the_slot(rate_limit_store) -> None:
-    guard, policy = _guard(rate_limit_store, concurrency=1)
-
-    response = await _call(guard, policy, _sse(b": first\n\n", _RESULT_EVENT, delay=0.05))
-    iterator = response.body_iterator.__aiter__()
-    assert await iterator.__anext__() == b": first\n\n"
-    await iterator.aclose()  # client went away mid-stream
-
-    after = await _call(guard, policy, _sse(_RESULT_EVENT), request_id=2)
-    assert await _drain(after) == _RESULT_EVENT
-
-
-async def test_upstream_error_before_headers_releases_the_slot(rate_limit_store) -> None:
-    guard, policy = _guard(rate_limit_store, concurrency=1)
-
-    async def boom(_: Request):
-        raise RuntimeError("app crashed")
-
-    with pytest.raises(RuntimeError):
-        await _call(guard, policy, boom)
-    after = await _call(guard, policy, _sse(_RESULT_EVENT), request_id=2)
-    assert await _drain(after) == _RESULT_EVENT
+    server = app.state.mcp_server
+    server.add_tool(fn, name=name)
+    tool = server._tool_manager._tools[name]
+    object.__setattr__(tool, "run", MethodType(run_tool_with_structured_errors, tool))
 
 
 def test_end_to_end_slow_tool_over_sse_gets_timeout_envelope(
@@ -187,11 +128,18 @@ def test_end_to_end_slow_tool_over_sse_gets_timeout_envelope(
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     app = create_app()
 
+    outcome: dict[str, bool] = {}
+
     async def slow_probe() -> dict:
-        await asyncio.sleep(3)
+        try:
+            await asyncio.sleep(3)
+        except asyncio.CancelledError:
+            outcome["cancelled"] = True
+            raise
+        outcome["completed"] = True
         return {"ok": True}
 
-    app.state.mcp_server.add_tool(slow_probe, name="slow_probe")
+    _add_hardened_tool(app, slow_probe, "slow_probe")
     with TestClient(app, raise_server_exceptions=False) as client:
         response = client.post(
             "/mcp",
@@ -216,4 +164,76 @@ def test_end_to_end_slow_tool_over_sse_gets_timeout_envelope(
     message = json.loads(data_lines[-1].removeprefix("data: "))
     assert message["id"] == 42
     assert message["result"]["isError"] is True
-    assert message["result"]["structuredContent"]["error"]["code"] == "TIMEOUT"
+    error = message["result"]["structuredContent"]["error"]
+    assert error["code"] == "TIMEOUT"
+    assert error["retryable"] is True
+    assert error["details"]["timeout_seconds"] == 1
+    assert error["details"]["error_kind"] == "TOOL_TIMEOUT"
+    # The tool itself was cancelled at the deadline, not left running.
+    assert outcome == {"cancelled": True}
+
+
+def test_end_to_end_concurrent_calls_respect_the_slot_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Real SDK task group: the budget reaches the tool task and caps parallel runs."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    settings = Settings(
+        _env_file=None,
+        incidentflow_pat="test-secret-token",
+        platform_api_base_url=None,
+        environment="test",
+        log_level="warning",
+        redis_url="redis://test-only",
+        tool_timeout_seconds=10,
+        tool_concurrency_authenticated=2,
+        tool_limit_authenticated_per_min=100,
+        expensive_tools="",
+    )
+    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
+    app = create_app()
+    state = {"running": 0, "peak": 0}
+
+    async def held_probe() -> dict:
+        state["running"] += 1
+        state["peak"] = max(state["peak"], state["running"])
+        try:
+            await asyncio.sleep(0.5)
+        finally:
+            state["running"] -= 1
+        return {"ok": True}
+
+    _add_hardened_tool(app, held_probe, "held_probe")
+
+    def call(client: TestClient, request_id: int) -> dict:
+        response = client.post(
+            "/mcp",
+            headers={
+                "Authorization": "Bearer test-secret-token",
+                "Accept": "application/json, text/event-stream",
+                "x-workspace-id": "ws-1",
+                "x-user-id": "u-1",
+            },
+            json={
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "tools/call",
+                "params": {"name": "held_probe", "arguments": {}},
+            },
+        )
+        lines = [line for line in response.text.splitlines() if line.startswith("data: ")]
+        return json.loads(lines[-1].removeprefix("data: "))["result"]
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            results = list(pool.map(lambda i: call(client, i), range(5)))
+        follow_up = call(client, 99)
+
+    errors = [r["structuredContent"]["error"] for r in results if r.get("isError")]
+    assert state["peak"] <= 2
+    assert len(results) - len(errors) >= 2
+    assert errors, "at least one call must be rejected by the slot limit"
+    assert {e["details"]["reason"] for e in errors} == {"concurrency_limit"}
+    assert follow_up.get("isError") is not True

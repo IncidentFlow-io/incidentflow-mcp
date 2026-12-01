@@ -7,6 +7,71 @@ and uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed (reliability audit 2026-11-30, MCP-001…MCP-014)
+
+- **Concurrency and timeouts are enforced where the tool runs (MCP-002/003).**
+  In stateless Streamable HTTP the SDK runs a tool in its own task group, so the
+  old HTTP/SSE-level guard released the slot and "timed out" while the tool kept
+  running. The slot and deadline now wrap the tool coroutine itself
+  (`rate_limit/execution.py`): the tool is cancelled at the deadline, the slot is
+  released exactly once on success, failure, timeout or cancellation, and a
+  client disconnect cancels the running tool. Over-limit calls are rejected
+  immediately (`RATE_LIMITED`, `details.reason=concurrency_limit`); there is no
+  queue. The HTTP stream keeps a backstop deadline of timeout + 5 s.
+- Timeout errors keep `code=TIMEOUT` and now carry
+  `details.error_kind=TOOL_TIMEOUT` and `details.timeout_seconds`; the message is
+  "Tool execution exceeded its configured deadline."
+- Prometheus `category` labels come from the same table as
+  `incidentflow_capabilities`; investigations, logs, `grafana_connection_health`
+  and `integration_guide` are no longer `uncategorized` (MCP-004).
+- Slack failures carry a granular code in `error.details.slack_error_code`
+  (`SLACK_CHANNEL_NOT_FOUND`, `SLACK_CHANNEL_NOT_APPROVED`, `SLACK_BOT_NOT_IN_CHANNEL`,
+  `SLACK_MISSING_SCOPE`, `SLACK_AUTH_EXPIRED`, `SLACK_RATE_LIMITED`,
+  `SLACK_CHANNEL_ID_INVALID`) plus `remediation`; only rate limits are retryable.
+  A channel outside the allowlist is now `PERMISSION_DENIED` (was an internal
+  error) (MCP-001).
+- `investigation_get`/`continue`/`recheck` reject a malformed id before calling
+  platform-api and advertise `format: uuid`; `incident_summary` does the same for
+  platform-backed incidents (MCP-008).
+- Error envelopes no longer echo raw exception text, internal URLs, pydantic doc
+  links or whole upstream bodies; validation errors name the failing field. The
+  envelope `request_id` is `req_<X-Request-ID>` so it matches the response
+  header and logs (MCP-007).
+- `argocd_get_application` with `include=sync_history` caps the embedded
+  `application.history` at `sync_history_limit`; the trim warning names the
+  parameter (MCP-014).
+- `grafana_get_dashboard include_queries=true` returns only the queries of the
+  panels it returned, with `panel_queries_total`/`panel_queries_returned` (MCP-014).
+- `grafana_get_panel_view` reports real sample and series totals from
+  platform-api, and `truncated` no longer flips on any warning (MCP-005).
+
+### Added
+
+- `incidentflow_integrations_status` adds a `health` block per integration
+  (`healthy`/`degraded`/`unavailable`/`unknown`, last success/attempt, age,
+  staleness, failure reason, remediation), learned from recent tool outcomes
+  without live checks. `status` keeps its old meaning (MCP-009).
+- Argo CD `resourceCount` is labelled `resourceCountKind:
+  applications_visible_at_last_check` with `countIsCached`/`countUpdatedAt`
+  (MCP-011).
+- `logs_query preset` (`none` default, `exclude_probes`, `app_errors`) and
+  `applied_filters` in the result (MCP-012).
+- Capabilities report `side_effects`, `side_effects_note` and
+  `mutates_customer_infrastructure` per tool, and an `incidentflow_write` count.
+- Metrics `mcp_tool_active_executions` (gauge) and `mcp_tool_cancellations_total`.
+
+### Changed
+
+- **Breaking for run-only grants:** `investigation_continue` and
+  `investigation_recheck` store an investigation pass and dispatch a job, so they
+  are now write tools (`readOnlyHint: false`, `idempotentHint: false`) and need
+  `mcp:tools:write`. Clients that hold only `mcp:tools:run` must re-authorize
+  (MCP-010).
+- A concurrency rejection is now returned as the tool result (same envelope);
+  it no longer sets an HTTP `Retry-After` header — use
+  `details.retry_after_seconds`.
+- `X-Request-ID` values are sanitized to `[A-Za-z0-9_.:-]`, max 64 chars.
+
 ### Added
 
 - Read-only Logs tools for source discovery, connection health, bounded queries,

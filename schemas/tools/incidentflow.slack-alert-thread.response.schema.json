@@ -276,6 +276,17 @@
           ],
           "default": null
         },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "extracted_commands": {
           "items": {
             "type": "string"
@@ -428,6 +439,17 @@
           "anyOf": [
             {
               "$ref": "#/$defs/SlackAlertContext"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "started_at": {
+          "anyOf": [
+            {
+              "type": "string"
             },
             {
               "type": "null"

@@ -11,7 +11,7 @@ To add a new tool:
 """
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from incidentflow_mcp.integrations import IntegrationType
 
@@ -521,8 +521,9 @@ _TOOL_SPECS: list[ToolSpec] = [
                 "incident_id": {
                     "type": "string",
                     "description": (
-                        "Unique incident identifier (e.g. INC-001). Required unless check_id "
-                        "is provided to poll an existing async job."
+                        "IncidentFlow incident UUID. Required unless check_id is provided "
+                        "to poll an existing async job. Offline demo mode (no platform-api) "
+                        "also accepts identifiers like INC-001."
                     ),
                 },
                 "include_timeline": {
@@ -710,10 +711,12 @@ _TOOL_SPECS: list[ToolSpec] = [
         name="slack_alerts_list",
         title="Review Slack Alerts",
         description=(
-            "Reads recent alert messages from a configured Slack alert channel and parses "
-            "Grafana or Alertmanager-style payloads into structured incident context with "
-            "status, labels, summaries, timestamps, Slack permalinks, stable fingerprints, "
-            "and occurrence counts. Repeated alert notifications are deduplicated by default. "
+            "Reads recent alert messages from the workspace's approved Slack alert channels "
+            "(all of them unless one is named) and parses Grafana or Alertmanager-style "
+            "payloads into structured incident context with status, labels, summaries, "
+            "alert start/end times, Slack permalinks, stable fingerprints, and occurrence "
+            "counts. Repeated notifications are deduplicated by default; status is taken "
+            "from the newest notification, so a resolved alert reads as resolved. "
             f"{_SLACK_READ_ONLY_JUSTIFICATION}"
         ),
         input_schema={
@@ -721,15 +724,17 @@ _TOOL_SPECS: list[ToolSpec] = [
             "properties": {
                 "channel": {
                     "type": "string",
-                    "default": "alerts",
-                    "description": "Slack channel name (#alerts or alerts) or channel ID.",
+                    "description": (
+                        "Slack channel name (#alerts or alerts) or channel ID. Omit to read "
+                        "every alert channel approved for the workspace."
+                    ),
                 },
                 "limit": {
                     "type": "integer",
                     "default": 50,
                     "minimum": 1,
                     "maximum": 200,
-                    "description": "Number of recent channel messages to inspect.",
+                    "description": "Number of recent messages to inspect in each channel read.",
                 },
                 "include_raw": {
                     "type": "boolean",
@@ -1412,7 +1417,10 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "default": 5,
                     "minimum": 1,
                     "maximum": 20,
-                    "description": "Maximum history entries in compact mode.",
+                    "description": (
+                        "Maximum application.history entries in compact mode. With "
+                        "include=sync_history it is capped at sync_history_limit."
+                    ),
                 },
                 "include": {
                     "type": "array",
@@ -1424,7 +1432,10 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "default": 20,
                     "minimum": 1,
                     "maximum": 100,
-                    "description": "Maximum entries in sync_history.",
+                    "description": (
+                        "Maximum entries in the separate sync_history section (only with "
+                        "include=sync_history); application.history uses history_limit."
+                    ),
                 },
                 "resource_limit": {
                     "type": "integer",
@@ -1743,6 +1754,24 @@ _KNOWLEDGE_WRITE_ANNOTATIONS = {
     "idempotentHint": True,
 }
 
+# investigation_continue / investigation_recheck store an InvestigationPass row,
+# a timeline event and dispatch a background job: a persistent IncidentFlow
+# write (never a customer-infrastructure change). Each call queues a new pass
+# unless one is already running, so they are not idempotent.
+_INVESTIGATION_PASS_ANNOTATIONS = {
+    "readOnlyHint": False,
+    "openWorldHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+}
+
+_INVESTIGATION_PASS_SIDE_EFFECTS = (
+    " Side effects: stores a new investigation pass and timeline event in IncidentFlow "
+    "and starts a background read-only evidence job. It does not change Kubernetes or "
+    "any external system. Requires the mcp:tools:write permission and a workspace "
+    "member role."
+)
+
 _DRY_RUN_PROP = {
     "type": "boolean",
     "default": False,
@@ -1786,7 +1815,14 @@ _TOOL_SPECS.extend(
             ),
             input_schema={
                 "type": "object",
-                "properties": {"investigation_id": {"type": "string", "minLength": 1}},
+                "properties": {
+                    "investigation_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "minLength": 1,
+                        "maxLength": 64,
+                    }
+                },
                 "required": ["investigation_id"],
             },
             annotations=_read_only_annotations(),
@@ -1801,16 +1837,22 @@ _TOOL_SPECS.extend(
                 "assessment is incomplete. To only see the current state without changing "
                 "the assessment (e.g. has it recovered?) use investigation_recheck. Reason "
                 "is audit context only and cannot select checks."
+                f"{_INVESTIGATION_PASS_SIDE_EFFECTS}"
             ),
             input_schema={
                 "type": "object",
                 "properties": {
-                    "investigation_id": {"type": "string", "minLength": 1},
+                    "investigation_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "minLength": 1,
+                        "maxLength": 64,
+                    },
                     "reason": {"type": "string", "maxLength": 1000},
                 },
                 "required": ["investigation_id"],
             },
-            annotations=_read_only_annotations(),
+            annotations=dict(_INVESTIGATION_PASS_ANNOTATIONS),
             structured_output=True,
         ),
         ToolSpec(
@@ -1821,13 +1863,21 @@ _TOOL_SPECS.extend(
                 "without changing its assessment or closing it. Use to check whether the "
                 "situation changed or recovered; to gather more evidence and refine the "
                 "assessment use investigation_continue."
+                f"{_INVESTIGATION_PASS_SIDE_EFFECTS}"
             ),
             input_schema={
                 "type": "object",
-                "properties": {"investigation_id": {"type": "string", "minLength": 1}},
+                "properties": {
+                    "investigation_id": {
+                        "type": "string",
+                        "format": "uuid",
+                        "minLength": 1,
+                        "maxLength": 64,
+                    }
+                },
                 "required": ["investigation_id"],
             },
-            annotations=_read_only_annotations(),
+            annotations=dict(_INVESTIGATION_PASS_ANNOTATIONS),
             structured_output=True,
         ),
         ToolSpec(
@@ -1882,6 +1932,45 @@ _TOOL_SPECS.extend(
         ),
     ]
 )
+
+
+SideEffectClass = Literal[
+    "read_customer_infrastructure",
+    "read_incidentflow_data",
+    "incidentflow_write",
+    "external_infrastructure_mutation",
+    "external_side_effect",
+]
+
+# Tools that persist IncidentFlow application data, with when they do so.
+_INCIDENTFLOW_WRITE_TOOLS: dict[str, str] = {
+    "knowledge_upsert": "Persists a knowledge document unless dry_run=true.",
+    "investigation_continue": "Stores an investigation pass and dispatches a background job.",
+    "investigation_recheck": "Stores an investigation pass and dispatches a background job.",
+}
+# Reads that also record transient job bookkeeping in IncidentFlow (no business data).
+_JOB_BACKED_READS = frozenset({"incident_summary", "correlate_alerts", "external_status_check"})
+_CUSTOMER_INFRA_INTEGRATIONS = frozenset({"kubernetes", "grafana", "argocd", "slack"})
+
+
+def side_effect_profile(spec: ToolSpec) -> dict[str, Any]:
+    """Classify what a tool changes. No tool mutates customer infrastructure."""
+
+    note = _INCIDENTFLOW_WRITE_TOOLS.get(spec.name)
+    if note is not None:
+        side_effects: SideEffectClass = "incidentflow_write"
+    elif spec.required_integration in _CUSTOMER_INFRA_INTEGRATIONS or spec.name.startswith("logs_"):
+        side_effects = "read_customer_infrastructure"
+    else:
+        side_effects = "read_incidentflow_data"
+        if spec.name in _JOB_BACKED_READS:
+            note = "Records a transient analysis job in IncidentFlow; no business data changes."
+    return {
+        "side_effects": side_effects,
+        "side_effects_note": note,
+        "mutates_customer_infrastructure": False,
+        "conditional_write": spec.name == "knowledge_upsert",
+    }
 
 
 def get_tool_specs() -> list[ToolSpec]:
@@ -1951,7 +2040,8 @@ _TOOL_SPECS.extend(
                 "truncated is true, truncation.reason says whether the line limit or the "
                 "byte budget was hit, and you should narrow time_range, scope, or "
                 "filters instead of requesting a next page. Provide exactly one of "
-                "time_range for a search interval or around for lines near a timestamp."
+                "time_range for a search interval or around for lines near a timestamp. "
+                "applied_filters in the result lists the filters actually used."
             ),
             input_schema={
                 "type": "object",
@@ -1978,6 +2068,19 @@ _TOOL_SPECS.extend(
                         "type": "string",
                         "enum": ["forward", "backward"],
                         "default": "backward",
+                    },
+                    "preset": {
+                        "type": "string",
+                        "enum": ["none", "exclude_probes", "app_errors"],
+                        "default": "none",
+                        "description": (
+                            "Opt-in noise reduction. exclude_probes drops lines containing "
+                            "/healthz, /livez, /readyz or kube-probe/ (counts toward the 5 "
+                            "excludes). app_errors also selects levels error, fatal and "
+                            "critical when no levels are given. none (default) filters "
+                            "nothing extra; scope by container (e.g. istio-proxy) to read "
+                            "sidecar logs."
+                        ),
                     },
                 },
                 "required": ["source_id"],

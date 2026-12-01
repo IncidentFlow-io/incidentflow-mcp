@@ -15,10 +15,19 @@ logger = logging.getLogger(__name__)
 class PlatformSlackAPIError(RuntimeError):
     """Structured platform-api Slack error exposed to MCP tool callers."""
 
-    def __init__(self, code: str, message: str | None = None) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str | None = None,
+        *,
+        details: dict[str, Any] | None = None,
+        retry_after_seconds: int | None = None,
+    ) -> None:
         super().__init__(code)
         self.code = code
         self.message = message or code
+        self.details = details or {}
+        self.retry_after_seconds = retry_after_seconds
 
 
 class PlatformSlackClient:
@@ -49,9 +58,15 @@ class PlatformSlackClient:
             code = payload.get("code")
             if isinstance(code, str) and code:
                 message = payload.get("message")
+                details = payload.get("details")
+                retry_after = response.headers.get("Retry-After")
                 raise PlatformSlackAPIError(
                     code,
                     str(message) if message is not None else None,
+                    details=details if isinstance(details, dict) else None,
+                    retry_after_seconds=(
+                        int(retry_after) if retry_after and retry_after.isdigit() else None
+                    ),
                 )
         response.raise_for_status()
 
@@ -90,17 +105,43 @@ class PlatformSlackClient:
         )
         return list(payload.get("channels", []) or [])
 
+    async def _alert_channels(self) -> list[dict[str, Any]]:
+        channels = [
+            item for item in await self.allowed_channels(purpose="alerts") if item.get("id")
+        ]
+        if not channels:
+            raise PlatformSlackAPIError(
+                "no_enabled_alert_channel_for_workspace",
+                "No Slack alert channel is approved for this workspace.",
+            )
+        return channels
+
+    async def approved_alert_channels(self) -> list[tuple[str, str | None]]:
+        """Every enabled alert channel of the workspace as ``(id, name)``."""
+
+        return [
+            (str(item["id"]), str(item.get("name") or "") or None)
+            for item in await self._alert_channels()
+        ]
+
     async def resolve_channel(self, channel: str) -> tuple[str, str | None]:
         normalized = normalize_channel_name(channel)
-        channels = await self.allowed_channels(purpose="alerts")
-        if not channels:
-            raise RuntimeError("no_enabled_alert_channel_for_workspace")
+        channels = await self._alert_channels()
         for item in channels:
             channel_id = str(item.get("id") or "")
             name = str(item.get("name") or "")
             if normalized in {channel_id, name}:
                 return channel_id, name
-        raise RuntimeError(f"slack_channel_not_in_allowlist:{channel}")
+        raise PlatformSlackAPIError(
+            "slack_channel_not_in_allowlist",
+            f"Slack channel '{channel[:80]}' is not approved for IncidentFlow MCP reads.",
+            details={
+                "requested_channel": channel[:80],
+                "approved_channels": [
+                    str(item.get("name") or item.get("id") or "") for item in channels[:20]
+                ],
+            },
+        )
 
     async def conversation_history(self, *, channel_id: str, limit: int) -> list[dict[str, Any]]:
         payload = await self._post(

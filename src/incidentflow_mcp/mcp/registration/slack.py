@@ -10,7 +10,9 @@ from pydantic import BaseModel, Field
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
 from incidentflow_mcp.mcp.errors import structured_guard_error
 from incidentflow_mcp.mcp.services.memory_context import MemoryContextService, spawn_background_task
+from incidentflow_mcp.mcp.services.slack_access import slack_tool_error
 from incidentflow_mcp.platform_api.slack_client import PlatformSlackAPIError, PlatformSlackClient
+from incidentflow_mcp.slack.slack_client import SlackAPIError
 from incidentflow_mcp.tools.slack_alerts import (
     fetch_slack_alert_thread,
     fetch_slack_alerts,
@@ -95,7 +97,6 @@ def register_slack_tools(
             return structured_guard_error(workspace_context_required_error())
 
         try:
-            selected_channel = (channel or ctx.settings.slack_alerts_channel).strip() or "alerts"
             selected_limit = ctx.settings.slack_alerts_default_limit if limit is None else limit
             if selected_limit < 1 or selected_limit > 200:
                 raise ValueError("limit must be between 1 and 200")
@@ -106,7 +107,10 @@ def register_slack_tools(
 
             result = await fetch_slack_alerts(
                 token=token,
-                channel=selected_channel,
+                # No channel: every alert channel approved for the workspace
+                # (platform mode) or SLACK_ALERTS_CHANNEL (local bot token).
+                channel=channel,
+                default_channel=ctx.settings.slack_alerts_channel,
                 limit=selected_limit,
                 include_raw=include_raw,
                 include_threads=include_threads,
@@ -116,8 +120,8 @@ def register_slack_tools(
                 deduplicate=deduplicate,
                 client=platform_client,
             )
-        except PlatformSlackAPIError as exc:
-            return structured_guard_error(platform_slack_error_json(exc))
+        except (PlatformSlackAPIError, SlackAPIError) as exc:
+            return slack_tool_error(exc)
         return result.model_dump(mode="json")
 
     async def slack_alert_thread_get(
@@ -149,8 +153,8 @@ def register_slack_tools(
                 max_replies=max_replies,
                 client=platform_client,
             )
-        except PlatformSlackAPIError as exc:
-            return structured_guard_error(platform_slack_error_json(exc))
+        except (PlatformSlackAPIError, SlackAPIError) as exc:
+            return slack_tool_error(exc)
         return result.model_dump(mode="json")
 
     async def incident_thread_summary(
@@ -178,8 +182,8 @@ def register_slack_tools(
                 else None,
                 client=platform_client,
             )
-        except PlatformSlackAPIError as exc:
-            return structured_guard_error(platform_slack_error_json(exc))
+        except (PlatformSlackAPIError, SlackAPIError) as exc:
+            return slack_tool_error(exc)
 
         spawn_background_task(
             memory.auto_upsert_thread_summary(

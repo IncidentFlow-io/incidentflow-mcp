@@ -132,6 +132,80 @@ envelope's `api_version` / `schema_version`. `external_status_check.data` uses
 `job_status` (job lifecycle) and `check_status` (provider outcome) with a `mode`
 discriminator — never a bare `status` colliding with the envelope.
 
+### Strictness and envelope inventory (2026-11-30)
+
+Strict data schemas: **15 of 38** operational tools (39.5 %). The table lists the
+fields of each data model that overlap with envelope concepts, which is where an
+AI client can misread a response.
+
+| Tool | Category | Schema | Envelope-like fields in `data` |
+|---|---|---|---|
+| `argocd_analyze_application` | argocd | permissive | truncated, warnings |
+| `argocd_connection_health` | argocd | permissive | truncated, warnings |
+| `argocd_find_recent_deployments` | argocd | permissive | truncated, warnings |
+| `argocd_get_application` | argocd | permissive | truncated, warnings |
+| `argocd_get_application_resources` | argocd | permissive | truncated, warnings |
+| `argocd_list_applications` | argocd | permissive | truncated, warnings |
+| `analyze_dashboard_health` | grafana_prometheus | permissive | — |
+| `grafana_connection_health` | grafana_prometheus | strict | ok, status, truncated, warnings |
+| `grafana_get_dashboard` | grafana_prometheus | permissive | — |
+| `grafana_get_panel_view` | grafana_prometheus | permissive | data, warnings |
+| `grafana_list_dashboards` | grafana_prometheus | strict | returned |
+| `grafana_metrics_query` | grafana_prometheus | permissive | — |
+| `investigation_continue` | investigations | strict | — |
+| `investigation_get` | investigations | strict | status |
+| `investigation_list` | investigations | strict | items |
+| `investigation_recheck` | investigations | strict | — |
+| `integration_guide` | knowledge | strict | status, warnings |
+| `knowledge_get` | knowledge | permissive | — |
+| `knowledge_upsert` | knowledge | strict | — |
+| `private_knowledge_search` | knowledge | permissive | results, total |
+| `public_knowledge_search` | knowledge | permissive | results, total |
+| `k8s_connection_health` | kubernetes | strict | status, warnings |
+| `k8s_get_pod_logs` | kubernetes | permissive | data, error, status, warnings |
+| `k8s_inspect_pod` | kubernetes | permissive | data, status |
+| `k8s_list_deployments` | kubernetes | permissive | data, error, status, warnings |
+| `k8s_list_events` | kubernetes | permissive | data, error, status, warnings |
+| `k8s_list_namespaces` | kubernetes | permissive | data, error, status |
+| `k8s_list_pods` | kubernetes | permissive | data, error, status, warnings |
+| `k8s_list_services` | kubernetes | permissive | data, error, status, warnings |
+| `k8s_overview` | kubernetes | permissive | status |
+| `k8s_workload` | kubernetes | permissive | data, status |
+| `logs_list_sources` | logs | strict | — |
+| `logs_query` | logs | strict | truncated, warnings |
+| `incidentflow_capabilities` | meta | permissive | total |
+| `incidentflow_integrations_status` | meta | permissive | — |
+| `incidentflow_status` | meta | strict | — |
+| `correlate_alerts` | slack_incidents | strict | — |
+| `external_status_check` | slack_incidents | permissive | errors |
+| `incident_summary` | slack_incidents | strict | error, status |
+| `slack_alert_thread` | slack_incidents | strict | — |
+| `slack_alerts_list` | slack_incidents | strict | returned |
+
+How to read the overlapping fields:
+
+- The envelope `status` is the outcome of the **tool call**. A failed call is
+  always `status: "error"` with `isError: true`; failures are never returned as
+  success data.
+- In the direct Kubernetes agent tools (`k8s_list_*`, `k8s_get_pod_logs`,
+  `k8s_list_namespaces`) `data.status` is the **agent command** state and is
+  always `succeeded` on a success envelope (a failed command is hoisted into an
+  error envelope); `data.error` is then `null`. The observed health of a
+  workload lives in resource fields (`phase`, `ready`, `cluster_health`), never in
+  `status`. These fields stay for API v1 compatibility.
+- `grafana_connection_health.ok` / `status` and `k8s_connection_health.status`
+  describe the integration's health, not the call.
+- Collections use `returned` for the size of the list in this response and
+  `total` for the size before limits (`argocd_list_applications`,
+  `grafana_list_dashboards`, knowledge search). `results` (knowledge search) and
+  `items` (investigations) are kept as published names.
+
+Plan to reach 38/38 strict without breaking live responses: capture contract
+fixtures from DEV responses per tool, type every observed field, then switch
+`extra` to `forbid` one category at a time (Kubernetes, Argo CD, Logs, Grafana,
+Knowledge, external status), keeping `MCP_STRICT_OUTPUT_VALIDATION` on in DEV to
+catch drift before production.
+
 ## Runtime output validation
 
 - `format: date-time` is **not** enforced by the MCP SDK's structured-output

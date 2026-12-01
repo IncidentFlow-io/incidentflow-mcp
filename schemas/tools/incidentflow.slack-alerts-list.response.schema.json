@@ -196,6 +196,17 @@
           ],
           "default": null
         },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "extracted_commands": {
           "items": {
             "type": "string"
@@ -355,6 +366,17 @@
           ],
           "default": null
         },
+        "started_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
         "status": {
           "anyOf": [
             {
@@ -399,6 +421,29 @@
         "ts",
         "channel_id",
         "summary"
+      ],
+      "type": "object"
+    },
+    "SlackChannelRef": {
+      "additionalProperties": false,
+      "properties": {
+        "channel_id": {
+          "type": "string"
+        },
+        "channel_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "channel_id"
       ],
       "type": "object"
     },
@@ -659,6 +704,12 @@
                 }
               ],
               "default": null
+            },
+            "channels": {
+              "items": {
+                "$ref": "#/$defs/SlackChannelRef"
+              },
+              "type": "array"
             },
             "deduplicated": {
               "default": true,

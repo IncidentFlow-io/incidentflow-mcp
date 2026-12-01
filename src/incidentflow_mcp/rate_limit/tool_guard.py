@@ -1,4 +1,9 @@
-"""MCP tool invocation guard: rate limit, concurrency, timeout."""
+"""MCP tool invocation guard (HTTP layer): rate limits and the execution budget.
+
+Concurrency and the tool deadline are enforced at the tool execution boundary
+(:mod:`incidentflow_mcp.rate_limit.execution`); this layer prepares that budget
+and keeps a backstop deadline on the response stream.
+"""
 
 from __future__ import annotations
 
@@ -7,7 +12,7 @@ import json
 import logging
 import math
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -17,10 +22,15 @@ from starlette.responses import Response
 
 from incidentflow_mcp.observability.tool_events import GUARD_ERROR_SOURCE, record_tool_rejection
 from incidentflow_mcp.rate_limit.bucket_keys import BucketKeyResolver
+from incidentflow_mcp.rate_limit.execution import (
+    ToolExecutionBudget,
+    reset_current_budget,
+    set_current_budget,
+    timeout_error_fields,
+)
 from incidentflow_mcp.rate_limit.identity import ResolvedIdentity
 from incidentflow_mcp.rate_limit.metrics import (
     mcp_tool_calls_total,
-    mcp_tool_concurrency_rejections_total,
     mcp_tool_rate_limited_total,
     mcp_tool_timeouts_total,
 )
@@ -125,90 +135,66 @@ class ToolInvocationGuard:
         concurrency_key = self._bucket_keys.concurrency_key(identity, policy)
         concurrency_scope = f"tool-concurrency:{tool_call.tool_name}"
         concurrency_ttl_ms = max(60_000, (timeout_seconds + 5) * 1000)
-
-        acquired = await self._store.acquire_concurrency(
-            scope=concurrency_scope,
-            identity_key=concurrency_key,
-            limit=policy.concurrency_limit,
-            ttl_ms=concurrency_ttl_ms,
-        )
-        if not acquired:
-            mcp_tool_concurrency_rejections_total.inc()
-            record_tool_rejection(
-                reason="concurrency_limit",
-                error_code="mcp_tool_concurrency_limit",
-                error_type="MCPToolConcurrencyLimit",
-                retryable=True,
-            )
-            logger.warning(
-                "tool_concurrency_rejection policy=%s tool=%s identity=%s limit=%d",
-                policy.name,
-                tool_call.tool_name,
-                concurrency_key,
-                policy.concurrency_limit,
-            )
-            return tool_guard_error_response(
-                tool_call=tool_call,
-                code=ErrorCode.RATE_LIMITED,
-                reason="concurrency_limit",
-                limit_scope="concurrency",
-                message="Too many concurrent tool invocations",
-                retry_after_seconds=1,
-            )
-
+        store = self._store
         released = False
+
+        async def acquire() -> bool:
+            return await store.acquire_concurrency(
+                scope=concurrency_scope,
+                identity_key=concurrency_key,
+                limit=policy.concurrency_limit,
+                ttl_ms=concurrency_ttl_ms,
+            )
 
         async def release() -> None:
             nonlocal released
             if released:
                 return
             released = True
-            await self._store.release_concurrency(
-                scope=concurrency_scope,
-                identity_key=concurrency_key,
-            )
+            await store.release_concurrency(scope=concurrency_scope, identity_key=concurrency_key)
 
-        def record_timeout() -> None:
-            mcp_tool_timeouts_total.inc()
-            record_tool_rejection(
-                reason="timeout",
-                error_code="mcp_tool_timeout",
-                error_type="MCPToolTimeout",
-                retryable=True,
-            )
-            logger.warning(
-                "tool_timeout policy=%s tool=%s identity=%s timeout_seconds=%d",
-                policy.name,
-                tool_call.tool_name,
-                concurrency_key,
-                timeout_seconds,
-            )
-
-        deadline = time.monotonic() + timeout_seconds
+        # The slot and the deadline are enforced where the tool actually runs
+        # (see rate_limit.execution): the context is copied into the SDK task.
+        budget = ToolExecutionBudget(
+            tool_name=tool_call.tool_name,
+            timeout_seconds=timeout_seconds,
+            concurrency_limit=policy.concurrency_limit,
+            policy_name=policy.name,
+            acquire=acquire,
+            release=release,
+        )
+        # The HTTP stream gets a short grace period on top of the tool deadline,
+        # so the tool's own TIMEOUT envelope normally wins.
+        stream_deadline = budget.deadline + STREAM_GRACE_SECONDS
+        token = set_current_budget(budget)
         try:
-            response = await asyncio.wait_for(call_next(request), timeout=timeout_seconds)
+            response = await asyncio.wait_for(
+                call_next(request), timeout=timeout_seconds + STREAM_GRACE_SECONDS
+            )
         except TimeoutError:
-            await release()
-            record_timeout()
-            return _timeout_response(tool_call)
+            budget.abort()
+            _record_stream_timeout(policy.name, tool_call.tool_name, timeout_seconds)
+            return _timeout_response(tool_call, timeout_seconds)
         except BaseException:
-            await release()
+            budget.abort()
             raise
+        finally:
+            reset_current_budget(token)
 
         # MCP Streamable HTTP answers tools/call with an SSE stream: ``call_next``
         # returns as soon as headers are sent, while the tool is still running.
-        # Keep the concurrency slot and the deadline until the body is finished.
         body_iterator = getattr(response, "body_iterator", None)
         if body_iterator is None:
-            await release()
             return response
         response.body_iterator = _guarded_body(  # type: ignore[attr-defined]
             body_iterator,
-            deadline=deadline,
-            release=release,
-            on_timeout=record_timeout,
+            deadline=stream_deadline,
+            on_abandon=budget.abort,
+            on_timeout=lambda: _record_stream_timeout(
+                policy.name, tool_call.tool_name, timeout_seconds
+            ),
             timeout_event=(
-                _timeout_sse_event(tool_call)
+                _timeout_sse_event(tool_call, timeout_seconds)
                 if response.headers.get("content-type", "").startswith("text/event-stream")
                 else None
             ),
@@ -216,19 +202,38 @@ class ToolInvocationGuard:
         return response
 
 
+STREAM_GRACE_SECONDS = 5
+
+
+def _record_stream_timeout(policy_name: str, tool_name: str, timeout_seconds: int) -> None:
+    mcp_tool_timeouts_total.inc()
+    record_tool_rejection(
+        reason="timeout",
+        error_code="mcp_tool_timeout",
+        error_type="MCPToolTimeout",
+        retryable=True,
+    )
+    logger.warning(
+        "tool_stream_timeout policy=%s tool=%s timeout_seconds=%d",
+        policy_name,
+        tool_name,
+        timeout_seconds,
+    )
+
+
 async def _guarded_body(
     body: AsyncIterator[Any],
     *,
     deadline: float,
-    release: Callable[[], Awaitable[None]],
+    on_abandon: Callable[[], None],
     on_timeout: Callable[[], None],
     timeout_event: bytes | None,
 ) -> AsyncIterator[Any]:
-    """Relay a response body, enforcing the tool deadline and releasing the slot at the end.
+    """Relay a response body; a backstop for a stream that outlives its tool.
 
-    The slot is released exactly once: when the stream ends, when the client
-    disconnects (generator closed), or on error. If the deadline passes before a
-    JSON-RPC response was relayed, an SSE stream gets a TIMEOUT tool envelope.
+    If the stream ends (or the client goes away) before a JSON-RPC response was
+    relayed, the running tool is cancelled via ``on_abandon``. If the backstop
+    deadline passes first, an SSE stream gets a TIMEOUT tool envelope.
     """
 
     iterator = body.__aiter__()
@@ -251,13 +256,14 @@ async def _guarded_body(
         if timeout_event is not None and not answered:
             yield timeout_event
     finally:
+        if not answered:
+            on_abandon()
         close = getattr(iterator, "aclose", None)
         if close is not None:
             try:
                 await close()
             except Exception:  # pragma: no cover - best effort cleanup
                 logger.debug("tool guard: closing response body failed", exc_info=True)
-        await release()
 
 
 def parse_tool_call_payload(payload: Any) -> MCPToolCall | None:
@@ -365,19 +371,30 @@ def _guard_error_message(
     }
 
 
-_TIMEOUT_FIELDS: dict[str, Any] = {
-    "code": ErrorCode.TIMEOUT,
-    "reason": "timeout",
-    "limit_scope": "timeout",
-    "message": "Tool execution timed out",
-    "retry_after_seconds": None,
-}
+def _timeout_payload(tool_call: MCPToolCall, timeout_seconds: int) -> dict[str, Any]:
+    fields = timeout_error_fields(timeout_seconds)
+    envelope = error_envelope(
+        tool_name=tool_call.tool_name,
+        code=fields["code"],
+        message=fields["message"],
+        retryable=True,
+        details=fields["details"],
+    )
+    return {
+        "jsonrpc": "2.0",
+        "id": tool_call.request_id,
+        "result": {
+            "content": [{"type": "text", "text": json.dumps(envelope, indent=2)}],
+            "structuredContent": envelope,
+            "isError": True,
+        },
+    }
 
 
-def _timeout_response(tool_call: MCPToolCall) -> JSONResponse:
-    return tool_guard_error_response(tool_call=tool_call, **_TIMEOUT_FIELDS)
+def _timeout_response(tool_call: MCPToolCall, timeout_seconds: int) -> JSONResponse:
+    return JSONResponse(status_code=200, content=_timeout_payload(tool_call, timeout_seconds))
 
 
-def _timeout_sse_event(tool_call: MCPToolCall) -> bytes:
-    payload = _guard_error_message(tool_call=tool_call, **_TIMEOUT_FIELDS)
+def _timeout_sse_event(tool_call: MCPToolCall, timeout_seconds: int) -> bytes:
+    payload = _timeout_payload(tool_call, timeout_seconds)
     return b"event: message\ndata: " + json.dumps(payload).encode() + b"\n\n"

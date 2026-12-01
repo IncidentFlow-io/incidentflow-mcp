@@ -15,6 +15,8 @@ Two responsibilities:
 from __future__ import annotations
 
 import json
+import logging
+from collections.abc import Mapping
 from types import MethodType
 from typing import Any
 
@@ -23,13 +25,16 @@ from mcp.server.fastmcp import FastMCP
 from mcp.shared.exceptions import UrlElicitationRequiredError
 from mcp.types import CallToolResult, TextContent
 
+from incidentflow_mcp import integration_health
+from incidentflow_mcp.auth.context import get_current_auth_context
 from incidentflow_mcp.mcp.errors import (
     _code_for_http_status,
     is_tool_error,
     map_exception,
     tool_error_fields,
 )
-from incidentflow_mcp.observability.tool_events import record_tool_failure
+from incidentflow_mcp.observability.tool_events import GUARD_ERROR_SOURCE, record_tool_failure
+from incidentflow_mcp.rate_limit.execution import ToolBudgetExceeded, run_within_budget
 from incidentflow_mcp.tools.contracts import (
     ErrorCode,
     build_output_schema,
@@ -38,12 +43,20 @@ from incidentflow_mcp.tools.contracts import (
     success_envelope,
 )
 
+logger = logging.getLogger(__name__)
+
 
 class UnsupportedFastMCPVersionError(RuntimeError):
     """Raised when FastMCP internals no longer match the expected contract."""
 
 
-def _error_result(tool_name: str, fields: dict[str, Any], request_id: str) -> CallToolResult:
+def _error_result(
+    tool_name: str,
+    fields: dict[str, Any],
+    request_id: str,
+    *,
+    record_failure: bool = True,
+) -> CallToolResult:
     """Build an MCP CallToolResult carrying the error envelope with isError=True."""
 
     # `code` may arrive as an ErrorCode or as a plain string (e.g. after a JSON
@@ -60,12 +73,13 @@ def _error_result(tool_name: str, fields: dict[str, Any], request_id: str) -> Ca
     )
     # Surface the canonical code to structured logs / metrics (req #10): the same
     # value now lives in the response body, isError, logs and traces.
-    record_tool_failure(
-        error_code=code.value,
-        error_type="MCPToolStructuredError",
-        log_message=str(fields.get("message") or ""),
-        retryable=bool(envelope["error"]["retryable"]),
-    )
+    if record_failure:
+        record_tool_failure(
+            error_code=code.value,
+            error_type="MCPToolStructuredError",
+            log_message=str(fields.get("message") or ""),
+            retryable=bool(envelope["error"]["retryable"]),
+        )
     return CallToolResult(
         content=[TextContent(type="text", text=json.dumps(envelope, indent=2))],
         structuredContent=envelope,
@@ -152,6 +166,59 @@ def _payload_truncated(result: Any) -> bool:
     return isinstance(nested, dict) and nested.get("truncated") is True
 
 
+_INTEGRATION_BY_TOOL: dict[str, str] | None = None
+
+
+def _integration_for(tool_name: str) -> str | None:
+    global _INTEGRATION_BY_TOOL
+    if _INTEGRATION_BY_TOOL is None:
+        from incidentflow_mcp.tools.registry import get_tool_specs
+
+        _INTEGRATION_BY_TOOL = {
+            spec.name: spec.required_integration
+            for spec in get_tool_specs()
+            if spec.required_integration
+        }
+    return _INTEGRATION_BY_TOOL.get(tool_name)
+
+
+def _observe_integration_health(tool_name: str, result: Any) -> None:
+    """Feed the outcome of an integration-backed tool into the health store (MCP-009)."""
+
+    integration = _integration_for(tool_name)
+    if integration is None:
+        return
+    auth_context: Mapping[str, object] = get_current_auth_context() or {}
+    workspace_id = str(auth_context.get("workspace_id") or "")
+    if not workspace_id:
+        return
+    if not isinstance(result, CallToolResult) or not result.isError:
+        integration_health.record_success(workspace_id, integration)
+        return
+    envelope: dict[str, Any] = (
+        result.structuredContent if isinstance(result.structuredContent, dict) else {}
+    )
+    raw_error = envelope.get("error")
+    error: dict[str, Any] = raw_error if isinstance(raw_error, dict) else {}
+    code = str(error.get("code") or "")
+    raw_details = error.get("details")
+    details: dict[str, Any] = raw_details if isinstance(raw_details, dict) else {}
+    if code not in integration_health.HEALTH_RELEVANT_CODES:
+        return  # caller input or authorization problem, not integration health
+    if details.get("source") == GUARD_ERROR_SOURCE:
+        return  # MCP-side rate limit / concurrency / timeout guard
+    health_code = str(details.get("slack_error_code") or code)
+    if health_code == "INTEGRATION_UNAVAILABLE" and error.get("retryable") is True:
+        health_code = "INTEGRATION_UNREACHABLE"
+    integration_health.record_failure(
+        workspace_id,
+        integration,
+        code=health_code,
+        message=str(error.get("message") or ""),
+        remediation=str(details.get("remediation") or "") or None,
+    )
+
+
 async def run_tool_with_structured_errors(
     tool: Any,
     arguments: dict[str, Any],
@@ -160,16 +227,34 @@ async def run_tool_with_structured_errors(
 ) -> Any:
     """Run a FastMCP tool and wrap the result in the canonical response envelope."""
 
-    request_id = generate_request_id()
+    result = await _run_tool_enveloped(tool, arguments, context)
     try:
-        result = await tool.fn_metadata.call_fn_with_arg_validation(
+        _observe_integration_health(tool.name, result)
+    except Exception:  # pragma: no cover - health is best effort, never fails a call
+        logger.debug("integration health observation failed", exc_info=True)
+    return result
+
+
+async def _run_tool_enveloped(tool: Any, arguments: dict[str, Any], context: Any | None) -> Any:
+
+    request_id = generate_request_id()
+
+    async def _call() -> Any:
+        return await tool.fn_metadata.call_fn_with_arg_validation(
             tool.fn,
             tool.is_async,
             arguments,
             {tool.context_kwarg: context} if tool.context_kwarg is not None else None,
         )
+
+    try:
+        # Concurrency slot + deadline are held for exactly the tool execution.
+        result = await run_within_budget(tool.name, _call)
     except UrlElicitationRequiredError:
         raise
+    except ToolBudgetExceeded as exc:
+        # Guard outcomes were already recorded as rejections by the budget.
+        return _error_result(tool.name, exc.fields, request_id, record_failure=False)
     except Exception as exc:
         return _error_result(tool.name, map_exception(exc), request_id)
 

@@ -39,6 +39,10 @@ class IntegrationStatus:
     resource_count: int | None = None
     message: str | None = None
     resource_id: str | None = None
+    # What resource_count counts, and when it was observed (MCP-011).
+    resource_count_kind: str | None = None
+    count_updated_at: str | None = None
+    count_is_cached: bool | None = None
 
     def public_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -48,6 +52,12 @@ class IntegrationStatus:
         }
         if self.resource_count is not None:
             payload["resourceCount"] = self.resource_count
+            if self.resource_count_kind:
+                payload["resourceCountKind"] = self.resource_count_kind
+            if self.count_is_cached is not None:
+                payload["countIsCached"] = self.count_is_cached
+            if self.count_updated_at:
+                payload["countUpdatedAt"] = self.count_updated_at
         if self.message:
             payload["message"] = self.message
         return payload
@@ -194,6 +204,7 @@ class IntegrationStatusService:
                 display_name="Grafana",
                 not_connected_message="Grafana is not connected for the current workspace.",
                 resource_count=lambda item: len(item.get("datasources") or []),
+                resource_count_kind="datasources",
             ),
             "slack": self._integration_status_from_payload(
                 "slack",
@@ -210,6 +221,12 @@ class IntegrationStatusService:
                 resource_count=lambda item: _first_int(item, "application_count"),
                 resource_id=lambda item: _optional_str(item.get("id")),
                 payload_display_name=lambda item: _optional_str(item.get("display_name")),
+                # Cached at the last successful Argo CD check; argocd_list_applications
+                # reports the live total, so the two can differ.
+                resource_count_kind="applications_visible_at_last_check",
+                count_updated_at=lambda item: _optional_str(
+                    item.get("last_successful_check_at") or item.get("last_checked_at")
+                ),
             ),
         }
 
@@ -260,6 +277,7 @@ class IntegrationStatusService:
             display_name=str(cluster.get("name") or "Kubernetes"),
             resource_count=len(connected),
             resource_id=str(cluster.get("cluster_id") or ""),
+            resource_count_kind="connected_clusters",
         )
 
     def _kubernetes_status_from_payload(self, raw: object) -> IntegrationStatus:
@@ -287,6 +305,7 @@ class IntegrationStatusService:
             display_name=str(cluster.get("name") or "Kubernetes"),
             resource_count=len(connected),
             resource_id=str(cluster.get("cluster_id") or ""),
+            resource_count_kind="connected_clusters",
         )
 
     def _shared_dev_kubernetes_status(self) -> IntegrationStatus:
@@ -310,6 +329,8 @@ class IntegrationStatusService:
         resource_count: Callable[[dict[str, Any]], int | None] | None = None,
         resource_id: Callable[[dict[str, Any]], str | None] | None = None,
         payload_display_name: Callable[[dict[str, Any]], str | None] | None = None,
+        resource_count_kind: str | None = None,
+        count_updated_at: Callable[[dict[str, Any]], str | None] | None = None,
     ) -> IntegrationStatus:
         bearer_token = self._current_bearer_token()
         if not self._settings.platform_api_base_url or not bearer_token:
@@ -364,6 +385,9 @@ class IntegrationStatusService:
             message=(
                 None if connected else str(payload.get("error_message") or not_connected_message)
             ),
+            resource_count_kind=resource_count_kind,
+            count_updated_at=count_updated_at(payload) if count_updated_at else None,
+            count_is_cached=True if count_updated_at else None,
         )
 
     def _integration_status_from_payload(
@@ -376,6 +400,8 @@ class IntegrationStatusService:
         resource_count: Callable[[dict[str, Any]], int | None] | None = None,
         resource_id: Callable[[dict[str, Any]], str | None] | None = None,
         payload_display_name: Callable[[dict[str, Any]], str | None] | None = None,
+        resource_count_kind: str | None = None,
+        count_updated_at: Callable[[dict[str, Any]], str | None] | None = None,
     ) -> IntegrationStatus:
         payload = raw if isinstance(raw, dict) else {}
         connected = payload.get("connected") is True
@@ -392,6 +418,9 @@ class IntegrationStatusService:
             message=(
                 None if connected else str(payload.get("error_message") or not_connected_message)
             ),
+            resource_count_kind=resource_count_kind,
+            count_updated_at=count_updated_at(payload) if count_updated_at else None,
+            count_is_cached=True if count_updated_at else None,
         )
 
     async def _grafana_status(self) -> IntegrationStatus:
@@ -401,6 +430,7 @@ class IntegrationStatusService:
             not_connected_message="Grafana is not connected for the current workspace.",
             offline_message="Grafana status lookup is temporarily unavailable.",
             resource_count=lambda payload: len(payload.get("datasources") or []),
+            resource_count_kind="datasources",
         )
 
     async def _slack_status(self) -> IntegrationStatus:
@@ -421,6 +451,10 @@ class IntegrationStatusService:
             resource_count=lambda payload: _first_int(payload, "application_count"),
             resource_id=lambda payload: _optional_str(payload.get("id")),
             payload_display_name=lambda payload: _optional_str(payload.get("display_name")),
+            resource_count_kind="applications_visible_at_last_check",
+            count_updated_at=lambda payload: _optional_str(
+                payload.get("last_successful_check_at") or payload.get("last_checked_at")
+            ),
         )
 
 
