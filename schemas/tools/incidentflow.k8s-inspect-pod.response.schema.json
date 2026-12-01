@@ -91,18 +91,6 @@
               ],
               "default": null
             },
-            "data": {
-              "anyOf": [
-                {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
             "description": {
               "anyOf": [
                 {
@@ -230,6 +218,18 @@
               "default": null
             },
             "pod": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "pod_status": {
               "anyOf": [
                 {
                   "additionalProperties": true,

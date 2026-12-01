@@ -125,7 +125,7 @@ class TestProductionFailFast:
             environment="production",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
         from incidentflow_mcp.app import create_app
 
@@ -144,7 +144,7 @@ class TestProductionFailFast:
             environment="production",
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
         from incidentflow_mcp.app import create_app
 
@@ -159,9 +159,11 @@ class TestProductionFailFast:
             incidentflow_pat=None,
             platform_api_base_url=None,
             environment="development",
+            host="127.0.0.1",
+            mcp_allow_unauthenticated_local=True,
             log_level="warning",
         )
-        monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+        monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
 
         from incidentflow_mcp.app import create_app
 

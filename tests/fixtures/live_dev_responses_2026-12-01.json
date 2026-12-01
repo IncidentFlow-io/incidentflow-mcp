@@ -84,7 +84,7 @@
     "lines": [
      "ok"
     ],
-    "highlighted": [],
+    "highlighted_line_indices": [],
     "line_count": 1,
     "returned_line_count": 1,
     "skipped_debug_lines": 0,

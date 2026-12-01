@@ -79,7 +79,7 @@ async def test_every_tool_response_validates_against_its_schema(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(
             _env_file=None,
             environment="development",

@@ -28,7 +28,7 @@ def platform_settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
         environment="test",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     return settings
 
 
@@ -230,7 +230,7 @@ def test_tool_envelope_request_id_matches_the_http_request_id(monkeypatch) -> No
         redis_url="redis://test-only",
         tool_limit_authenticated_per_min=100,
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     with TestClient(create_app(), raise_server_exceptions=False) as client:
         response = client.post(

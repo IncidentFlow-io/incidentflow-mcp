@@ -31,7 +31,7 @@ def resolve_slack_tool_access(
     if platform_slack_mode_enabled(settings):
         return None, PlatformSlackClient(settings, workspace_id=resolved_workspace_id)
 
-    if settings.environment == "production":
+    if settings.runtime_environment() == "production":
         raise ValueError(
             "slack_platform_mode_required: configure PLATFORM_API_BASE_URL and "
             "PLATFORM_API_INTERNAL_TOKEN for Slack MCP tools in production"

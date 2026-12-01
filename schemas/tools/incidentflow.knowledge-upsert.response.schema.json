@@ -70,6 +70,21 @@
               ],
               "default": null
             },
+            "indexing_state": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "indexed",
+                    "not_indexed"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "knowledge_id": {
               "anyOf": [
                 {
@@ -84,6 +99,21 @@
             "operation": {
               "anyOf": [
                 {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "persistence_state": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "committed",
+                    "not_written"
+                  ],
                   "type": "string"
                 },
                 {

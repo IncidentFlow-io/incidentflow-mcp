@@ -63,6 +63,8 @@ def serve(
     settings = get_settings()
 
     _host = host or settings.host
+    if settings.mcp_allow_unauthenticated_local and _host not in {"localhost", "127.0.0.1", "::1"}:
+        raise ValueError("Unauthenticated local development requires a loopback dev bind")
     _port = port or settings.port
     _level = log_level or settings.log_level
     _format = log_format or settings.log_format
@@ -99,6 +101,8 @@ def serve(
         log_level=_level.lower(),
         log_config=None,
         access_log=False,
+        proxy_headers=False,
+        limit_concurrency=settings.http_concurrency_limit,
         reload=reload,
     )
 

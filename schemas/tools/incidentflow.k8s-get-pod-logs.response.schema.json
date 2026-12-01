@@ -90,11 +90,13 @@
               ],
               "default": null
             },
-            "data": {
+            "earlier_highlights": {
               "anyOf": [
                 {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -129,11 +131,11 @@
               ],
               "default": null
             },
-            "highlighted": {
+            "highlighted_line_indices": {
               "anyOf": [
                 {
                   "items": {
-                    "type": "string"
+                    "type": "integer"
                   },
                   "type": "array"
                 },

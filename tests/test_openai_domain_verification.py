@@ -27,7 +27,7 @@ def test_openai_domain_verification_is_public_when_configured(
         openai_domain_verification_path="/.well-known/openai-domain-verification",
         openai_domain_verification_token="verify-token-123",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
 
     client = TestClient(create_app(), raise_server_exceptions=False)

@@ -28,13 +28,15 @@ from pydantic import BaseModel
 
 from incidentflow_mcp import integration_health
 from incidentflow_mcp.auth.context import get_current_auth_context
-from incidentflow_mcp.config import get_settings
+from incidentflow_mcp.config import OutputValidationMode
+from incidentflow_mcp.logging_config import redact_sensitive_text
 from incidentflow_mcp.mcp.errors import (
     _code_for_http_status,
     is_tool_error,
     map_exception,
     tool_error_fields,
 )
+from incidentflow_mcp.observability.metrics import mcp_output_schema_violations_total
 from incidentflow_mcp.observability.tool_events import GUARD_ERROR_SOURCE, record_tool_failure
 from incidentflow_mcp.rate_limit.execution import ToolBudgetExceeded, run_within_budget
 from incidentflow_mcp.tools.contracts import (
@@ -50,6 +52,39 @@ logger = logging.getLogger(__name__)
 
 class UnsupportedFastMCPVersionError(RuntimeError):
     """Raised when FastMCP internals no longer match the expected contract."""
+
+
+_SECRET_FIELDS = frozenset(
+    {
+        "authorization",
+        "password",
+        "passwd",
+        "api_key",
+        "access_token",
+        "refresh_token",
+        "client_secret",
+        "private_key",
+        "bearer_token",
+        "redis_url",
+    }
+)
+
+
+def _redact_response(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    if isinstance(value, list):
+        return [_redact_response(item) for item in value]
+    if isinstance(value, dict):
+        return {
+            key: "***"
+            if isinstance(key, str)
+            and key.lower().replace("-", "_") in _SECRET_FIELDS
+            and isinstance(item, str)
+            else _redact_response(item)
+            for key, item in value.items()
+        }
+    return value
 
 
 def _error_result(
@@ -68,9 +103,9 @@ def _error_result(
     envelope = error_envelope(
         tool_name=tool_name,
         code=code,
-        message=str(fields.get("message") or ""),
+        message=redact_sensitive_text(str(fields.get("message") or "")),
         retryable=fields.get("retryable"),
-        details=fields.get("details"),
+        details=_redact_response(fields.get("details")),
         request_id=request_id,
     )
     # Surface the canonical code to structured logs / metrics (req #10): the same
@@ -79,7 +114,7 @@ def _error_result(
         record_tool_failure(
             error_code=code.value,
             error_type="MCPToolStructuredError",
-            log_message=str(fields.get("message") or ""),
+            log_message=envelope["error"]["message"],
             retryable=bool(envelope["error"]["retryable"]),
         )
     return CallToolResult(
@@ -130,43 +165,40 @@ K8S_NESTED_DATA_TOOLS = frozenset(
         "k8s_list_deployments",
         "k8s_list_services",
         "k8s_inspect_pod",
+        "k8s_overview",
         "k8s_workload",
     }
 )
 
 
-def flatten_kubernetes_data(result: Any, *, keep_legacy: bool) -> Any:
-    """Lift the agent's inner ``data`` object to the top level of the tool data.
-
-    v1 returned ``data.data.namespaces``; the canonical place is now
-    ``data.namespaces``. An inner key that clashes with a different outer value
-    (``status``, ``error``, the pod ``status`` object of k8s_inspect_pod) keeps
-    the outer value at the top level and stays under ``data``. With
-    ``keep_legacy`` the whole nested object stays under ``data`` (deprecated
-    v1 alias); otherwise ``data`` only carries those clashing keys.
-    """
-
-    if not isinstance(result, dict):
-        return result
-    inner = result.get("data")
-    if not isinstance(inner, dict):
+def flatten_kubernetes_data(result: Any) -> Any:
+    """Expose one canonical resource payload while retaining conflicting agent fields."""
+    if not isinstance(result, dict) or "data" not in result:
         return result
     flattened = {key: value for key, value in result.items() if key != "data"}
+    inner = result["data"]
+    if inner is None:
+        return flattened
+
+    fields = inner if isinstance(inner, dict) else {"agent_data": inner}
     clashes: dict[str, Any] = {}
-    for key, value in inner.items():
+    for key, value in fields.items():
+        if key == "status" and isinstance(value, dict):
+            key = "pod_status"
         if key not in flattened:
             flattened[key] = value
         elif flattened[key] != value:
-            clashes[key] = value
-    if keep_legacy:
-        flattened["data"] = inner
-    elif clashes:
-        flattened["data"] = clashes
+            if key == "truncated":
+                flattened[key] = bool(flattened[key]) or bool(value)
+            else:
+                clashes[key] = value
+    if clashes:
+        flattened["extensions"] = {**(flattened.get("extensions") or {}), "agent_fields": clashes}
     return flattened
 
 
 _EXTENSIONS_FIELD = "extensions"
-_reported_drift: set[tuple[str, str]] = set()
+_reported_drift: set[str] = set()
 
 
 def quarantine_unknown_fields(tool_name: str, result: Any) -> Any:
@@ -191,13 +223,12 @@ def quarantine_unknown_fields(tool_name: str, result: Any) -> Any:
     extensions = dict(cleaned.get(_EXTENSIONS_FIELD) or {})
     for key in unknown:
         extensions[key] = result[key]
-        if (tool_name, key) not in _reported_drift:
-            _reported_drift.add((tool_name, key))
-            logger.warning(
-                "mcp_output_contract_drift tool=%s field=%s moved_to=extensions",
-                tool_name,
-                key,
-            )
+    if tool_name not in _reported_drift:
+        _reported_drift.add(tool_name)
+        logger.warning(
+            "mcp_output_contract_drift",
+            extra={"tool_name": tool_name, "unknown_field_count": len(unknown)},
+        )
     cleaned[_EXTENSIONS_FIELD] = extensions
     return cleaned
 
@@ -330,6 +361,31 @@ async def run_tool_with_structured_errors(
     """Run a FastMCP tool and wrap the result in the canonical response envelope."""
 
     result = await _run_tool_enveloped(tool, arguments, context)
+    validator = getattr(tool, "_if_output_validator", None)
+    if validator is not None:
+        envelope = result.structuredContent if isinstance(result, CallToolResult) else result
+        error = next(validator.iter_errors(envelope), None)
+        if error is not None:
+            mode = tool._if_output_validation_mode
+            mcp_output_schema_violations_total.labels(tool=tool.name, mode=mode).inc()
+            logger.warning(
+                "mcp_output_schema_violation",
+                extra={
+                    "tool_name": tool.name,
+                    "validation_mode": mode,
+                    "validator": error.validator,
+                },
+            )
+            if mode == "enforce":
+                result = _error_result(
+                    tool.name,
+                    {
+                        "code": ErrorCode.INTERNAL_ERROR,
+                        "message": f"Output contract violation in {tool.name}",
+                        "retryable": False,
+                    },
+                    str(envelope["request_id"]),
+                )
     try:
         _observe_integration_health(tool.name, result)
     except Exception:  # pragma: no cover - health is best effort, never fails a call
@@ -380,9 +436,7 @@ async def _run_tool_enveloped(tool: Any, arguments: dict[str, Any], context: Any
             return _error_result(tool.name, nested_failure, request_id)
 
     if tool.name in K8S_NESTED_DATA_TOOLS:
-        result = flatten_kubernetes_data(
-            result, keep_legacy=get_settings().mcp_k8s_legacy_nested_data
-        )
+        result = flatten_kubernetes_data(result)
     result = quarantine_unknown_fields(tool.name, result)
 
     # Argo CD reads report upstream failures as ``ok: false`` data; they are errors.
@@ -401,33 +455,13 @@ async def _run_tool_enveloped(tool: Any, arguments: dict[str, Any], context: Any
         warnings=_payload_warnings(result),
     )
 
-    # Dev/CI runtime contract enforcement (prod stays off): validate the envelope
-    # against its published schema with a date-time format checker so schema drift
-    # fails loud instead of shipping silently.
-    validator = getattr(tool, "_if_output_validator", None)
-    if validator is not None:
-        errors = sorted(validator.iter_errors(envelope), key=str)
-        if errors:
-            return _error_result(
-                tool.name,
-                {
-                    "code": ErrorCode.INTERNAL_ERROR,
-                    "message": f"Output contract violation in {tool.name}: {errors[0].message}",
-                    "retryable": False,
-                    "details": {"path": list(errors[0].absolute_path), "schema_id": tool.name},
-                },
-                request_id,
-            )
-    return envelope
+    return _redact_response(envelope)
 
 
-def harden_fastmcp_tool_contracts(mcp: FastMCP, *, strict_validation: bool = False) -> None:
-    """Make FastMCP argument validation strict, wrap results, and publish output schemas.
-
-    When ``strict_validation`` is on, each tool also gets a Draft 2020-12 validator
-    (with a date-time format checker) that the wrapper runs against every success
-    envelope.
-    """
+def harden_fastmcp_tool_contracts(
+    mcp: FastMCP, *, output_validation_mode: OutputValidationMode = "off"
+) -> None:
+    """Publish strict schemas and configure optional full envelope validation."""
     tool_manager = getattr(mcp, "_tool_manager", None)
     if tool_manager is None or not hasattr(tool_manager, "list_tools"):
         raise UnsupportedFastMCPVersionError(
@@ -448,7 +482,8 @@ def harden_fastmcp_tool_contracts(mcp: FastMCP, *, strict_validation: bool = Fal
         # Publish the precise inline envelope+data output schema to clients (req #5).
         output_schema = build_output_schema(tool.name)
         tool.fn_metadata.output_schema = output_schema
-        if strict_validation:
+        if output_validation_mode != "off":
+            object.__setattr__(tool, "_if_output_validation_mode", output_validation_mode)
             object.__setattr__(
                 tool,
                 "_if_output_validator",

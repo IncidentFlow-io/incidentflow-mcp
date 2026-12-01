@@ -976,8 +976,8 @@ components:
       properties:
         incident_id:
           type: string
-          description: Unique incident identifier (e.g. INC-001). Required unless check_id is provided
-            to poll an existing async job.
+          description: IncidentFlow incident UUID. Required unless check_id is provided to poll an existing
+            async job. Offline demo mode (no platform-api) also accepts identifiers like INC-001.
         include_timeline:
           type: boolean
           default: true
@@ -1152,14 +1152,14 @@ components:
       properties:
         channel:
           type: string
-          default: alerts
-          description: Slack channel name (#alerts or alerts) or channel ID.
+          description: Slack channel name (#alerts or alerts) or channel ID. Omit to read every alert
+            channel approved for the workspace.
         limit:
           type: integer
           default: 50
           minimum: 1
           maximum: 200
-          description: Number of recent channel messages to inspect.
+          description: Number of recent messages to inspect in each channel read.
         include_raw:
           type: boolean
           default: false
@@ -1346,6 +1346,7 @@ components:
         since_minutes:
           type: integer
           minimum: 1
+          maximum: 10080
         compact:
           type: boolean
           default: true
@@ -1695,7 +1696,8 @@ components:
           default: 5
           minimum: 1
           maximum: 20
-          description: Maximum history entries in compact mode.
+          description: Maximum application.history entries in compact mode. With include=sync_history
+            it is capped at sync_history_limit.
         include:
           type: array
           items:
@@ -1709,7 +1711,8 @@ components:
           default: 20
           minimum: 1
           maximum: 100
-          description: Maximum entries in sync_history.
+          description: Maximum entries in the separate sync_history section (only with include=sync_history);
+            application.history uses history_limit.
         resource_limit:
           type: integer
           default: 10
@@ -2003,7 +2006,9 @@ components:
       properties:
         investigation_id:
           type: string
+          format: uuid
           minLength: 1
+          maxLength: 64
       required:
       - investigation_id
       title: investigation_getArguments
@@ -2012,7 +2017,9 @@ components:
       properties:
         investigation_id:
           type: string
+          format: uuid
           minLength: 1
+          maxLength: 64
         reason:
           type: string
           maxLength: 1000
@@ -2024,7 +2031,9 @@ components:
       properties:
         investigation_id:
           type: string
+          format: uuid
           minLength: 1
+          maxLength: 64
       required:
       - investigation_id
       title: investigation_recheckArguments
@@ -2034,11 +2043,11 @@ components:
         document_type:
           type: string
           enum:
-          - knowledge
           - incident
           - rca
           - postmortem
           - runbook
+          - knowledge
           description: Kind of private knowledge document to save.
         title:
           type: string
@@ -2066,6 +2075,7 @@ components:
           - medium
           - low
           - info
+          - warning
         status:
           type: string
           description: Optional status, e.g. active, draft, open, or resolved.
@@ -2080,7 +2090,8 @@ components:
         dry_run:
           type: boolean
           default: false
-          description: If true, validate and return what would be stored without writing.
+          description: If true, validate and return what would be stored without writing. Still requires
+            write permission (mcp:tools:write).
       required:
       - document_type
       - title
@@ -2166,6 +2177,17 @@ components:
           - forward
           - backward
           default: backward
+        preset:
+          type: string
+          enum:
+          - none
+          - exclude_probes
+          - app_errors
+          default: none
+          description: Opt-in noise reduction. exclude_probes drops lines containing /healthz, /livez,
+            /readyz or kube-probe/ (counts toward the 5 excludes). app_errors also selects levels error,
+            fatal and critical when no levels are given. none (default) filters nothing extra; scope by
+            container (e.g. istio-proxy) to read sidecar logs.
       required:
       - source_id
       title: logs_queryArguments

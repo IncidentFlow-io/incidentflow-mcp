@@ -15,6 +15,20 @@
           "additionalProperties": false,
           "description": "`grafana_metrics_query` \u2014 instant or range result.",
           "properties": {
+            "dataset": {
+              "anyOf": [
+                {
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "datasource_uid": {
               "default": "",
               "type": "string"

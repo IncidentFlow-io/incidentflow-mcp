@@ -548,15 +548,187 @@ async def test_queue_wait_is_bounded_and_then_rejects(rate_limit_store) -> None:
     assert rate_limit_store._concurrency == {}
 
 
-async def test_queue_wait_never_exceeds_half_the_tool_deadline() -> None:
+async def test_execution_timeout_is_independent_of_queue_wait() -> None:
     state: dict[str, int] = {"active": 1}
     budget = _counting_budget(timeout_seconds=1, limit=1, state=state)
-    budget.queue_timeout_seconds = 30
+    budget.queue_timeout_seconds = 1
+
+    async def release_initial_call() -> None:
+        await asyncio.sleep(0.55)
+        state["active"] = 0
 
     async def tool() -> str:
-        return "never"
+        assert remaining_deadline_seconds(2) > 0.9
+        await asyncio.sleep(0.55)
+        return "finished"
 
-    started = time.monotonic()
-    with pytest.raises(ToolBudgetExceeded):
-        await _run_in_tool_task(budget, tool)
-    assert time.monotonic() - started < 0.8
+    async with asyncio.TaskGroup() as tasks:
+        tasks.create_task(release_initial_call())
+        assert await _run_in_tool_task(budget, tool) == "finished"
+    assert state == {"active": 0, "releases": 1}
+
+
+async def test_two_replicas_share_redis_leases() -> None:
+    import os
+    from statistics import median
+    from uuid import uuid4
+
+    from incidentflow_mcp.rate_limit.execution import current_budget
+    from incidentflow_mcp.rate_limit.redis_store import RedisRateLimitStore
+
+    url = os.getenv("INCIDENTFLOW_TEST_REDIS_URL")
+    if not url:
+        pytest.skip("set INCIDENTFLOW_TEST_REDIS_URL to an isolated local Redis")
+    prefix = f"incidentflow-test:{uuid4()}"
+    stores = [RedisRateLimitStore(url, key_prefix=prefix) for _ in range(2)]
+    replicas = [_guard(store, concurrency=2, queue=2) for store in stores]
+    active = peak = 0
+
+    async def request(index: int) -> tuple[float, float, float]:
+        nonlocal active, peak
+        started = time.monotonic()
+        phases: dict[str, float] = {}
+
+        async def tool() -> dict[str, bool]:
+            nonlocal active, peak
+            budget = current_budget()
+            assert budget is not None
+            admission_finished = time.monotonic()
+            phases["wait"] = admission_finished - phases["dispatched"]
+            active += 1
+            peak = max(active, peak)
+            try:
+                await asyncio.sleep(0.1)
+            finally:
+                active -= 1
+                phases["execution"] = time.monotonic() - admission_finished
+            return {"ok": True}
+
+        endpoint = _tool_endpoint(tool)
+
+        async def dispatch(req: Request) -> StreamingResponse:
+            phases["dispatched"] = time.monotonic()
+            return await endpoint(req)
+
+        guard, resolver = replicas[index % 2]
+        response = await _guarded_call(guard, resolver, _identity(), dispatch, index)
+        assert (await _drain(response))["result"] == {"ok": True}
+        total = time.monotonic() - started
+        return phases["wait"], phases["execution"], total - phases["wait"] - phases["execution"]
+
+    try:
+        samples = await asyncio.gather(*(request(i) for i in range(6)))
+        assert peak == 2 and active == 0
+        for label, measurements in zip(
+            ("admission", "execution", "transport"), zip(*samples, strict=True), strict=True
+        ):
+            print(f"{label}_median_ms={median(measurements) * 1000:.2f}")
+
+        first, second = stores
+        bucket = {"scope": "lease-test", "identity_key": "w1"}
+        assert await first.acquire_concurrency(**bucket, limit=1, ttl_ms=30, lease="expired")
+        await asyncio.sleep(0.06)
+        assert await second.acquire_concurrency(**bucket, limit=1, ttl_ms=1000, lease="live")
+        await first.release_concurrency(**bucket, lease="expired")
+        assert not await first.acquire_concurrency(**bucket, limit=1, ttl_ms=1000, lease="late")
+        await second.release_concurrency(**bucket, lease="live")
+        assert await first.acquire_concurrency(**bucket, limit=1, ttl_ms=1000, lease="next")
+        await first.release_concurrency(**bucket, lease="next")
+        assert not await first._client.keys(f"{prefix}:concurrency-leases:*")
+    finally:
+        await asyncio.gather(*(store.close() for store in stores))
+
+
+async def test_abort_while_queued_does_not_run_or_release_another_calls_lease() -> None:
+    attempted = asyncio.Event()
+    state = {"active": 1, "releases": 0}
+    budget = _counting_budget(state=state)
+    budget.queue_timeout_seconds = 5
+    acquire = budget.acquire
+
+    async def acquire_full_slot() -> bool:
+        attempted.set()
+        return await acquire()
+
+    budget.acquire = acquire_full_slot
+
+    async def should_not_run() -> None:
+        pytest.fail("A disconnected call reached the tool")
+
+    pending = asyncio.create_task(_run_in_tool_task(budget, should_not_run))
+    await attempted.wait()
+    budget.abort()
+    with pytest.raises(ToolBudgetExceeded) as error:
+        await asyncio.wait_for(pending, timeout=1)
+    assert error.value.fields["details"]["reason"] == "client_cancelled"
+    assert state == {"active": 1, "releases": 0}
+
+
+async def test_polling_deadline_returns_an_admitted_job_id() -> None:
+    from incidentflow_mcp.mcp.services.async_jobs import execute_external_status_check
+
+    class SlowPoll:
+        cancelled = False
+
+        async def submit_job(self, payload) -> dict:
+            return {"job_id": "job-test", "status": "queued"}
+
+        async def get_job(self, job_id) -> dict:
+            try:
+                await asyncio.sleep(10)
+            finally:
+                self.cancelled = True
+            return {"job_id": job_id, "status": "succeeded"}
+
+    client = SlowPoll()
+    settings = Settings(_env_file=None, platform_api_ai_poll_after_seconds=1)
+
+    async def execute() -> dict:
+        return await execute_external_status_check(
+            settings=settings,
+            client=client,
+            providers=["aws"],
+            workspace_id="w1",
+        )
+
+    result = await _run_in_tool_task(_counting_budget(timeout_seconds=2), execute)
+    assert result["mode"] == "async"
+    assert result["job_id"] == "job-test"
+    assert result["job_status"] == "queued"
+    assert client.cancelled
+
+
+async def test_queue_slot_limit_rejects_excess_and_recovers(rate_limit_store) -> None:
+    settings = Settings(
+        _env_file=None,
+        tool_concurrency_authenticated=1,
+        tool_concurrency_queue_timeout_seconds=2,
+        tool_concurrency_max_queued=1,
+    )
+    resolver = DefaultPolicyResolver(settings)
+    guard = ToolInvocationGuard(rate_limit_store, resolver, BucketKeyResolver())
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def hold():
+        started.set()
+        await finish.wait()
+        return {"ok": True}
+
+    async def invoke(index):
+        response = await _guarded_call(guard, resolver, _identity(), _tool_endpoint(hold), index)
+        return await _drain(response)
+
+    running = asyncio.create_task(invoke(1))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    queued = asyncio.create_task(invoke(2))
+    try:
+        async with asyncio.timeout(1):
+            while not any("tool-queue:" in key for key in rate_limit_store._concurrency):
+                await asyncio.sleep(0.01)
+        excess = await asyncio.wait_for(invoke(3), timeout=0.5)
+        assert excess["result"]["error"]["details"]["reason"] == "concurrency_limit"
+    finally:
+        finish.set()
+        for result in await asyncio.gather(running, queued):
+            assert result["result"] == {"ok": True}
+    assert rate_limit_store._concurrency == {}

@@ -27,13 +27,15 @@ def test_explicit_canonical_resource_persists_without_jwt_validation(
 ) -> None:
     issuer = "https://mcp-dev.incidentflow.io"
     settings = Settings(
+        host="127.0.0.1",
+        mcp_allow_unauthenticated_local=True,
         _env_file=None,
         environment="test",
         mcp_canonical_resource=f"{issuer}/mcp",
         mcp_resource_metadata_url=f"{issuer}/.well-known/oauth-protected-resource",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     client = TestClient(create_app(), raise_server_exceptions=False)
     response = client.get(
         "/.well-known/oauth-protected-resource",
@@ -54,7 +56,7 @@ def test_invalid_explicit_canonical_resource_without_jwt_fails_startup(
             "http://mcp-dev.incidentflow.io/.well-known/oauth-protected-resource"
         ),
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     with pytest.raises(ValueError, match="OAUTH_EXPECTED_ISSUER"):
         create_app()
 
@@ -72,7 +74,7 @@ def test_local_oauth_authorization_server_metadata_bridge(monkeypatch) -> None:
         log_level="warning",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     client = TestClient(create_app(), raise_server_exceptions=False)
 
@@ -134,7 +136,7 @@ def test_public_discovery_ignores_proxy_headers(
         mcp_resource_metadata_url=f"{issuer}/.well-known/oauth-protected-resource",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     client = TestClient(create_app(), raise_server_exceptions=False)
     headers = {"X-Forwarded-Proto": "http", "X-Forwarded-Host": "attacker.example"}
 
@@ -190,7 +192,7 @@ def test_invalid_public_oauth_identity_fails_startup(
         mcp_canonical_resource=resource,
         mcp_resource_metadata_url=metadata,
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     with pytest.raises(
         ValueError,
         match=r"OAUTH_EXPECTED_ISSUER|MCP_CANONICAL_RESOURCE|MCP_RESOURCE_METADATA_URL",
@@ -200,6 +202,6 @@ def test_invalid_public_oauth_identity_fails_startup(
 
 def test_partial_oauth_configuration_fails_startup(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings(_env_file=None, oauth_expected_issuer="https://mcp-dev.incidentflow.io")
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     with pytest.raises(ValueError, match="OAUTH_EXPECTED_ISSUER and OAUTH_JWKS_URL"):
         create_app()

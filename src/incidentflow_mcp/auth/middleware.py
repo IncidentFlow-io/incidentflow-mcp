@@ -177,7 +177,7 @@ async def _verify_bearer(request: Request) -> JSONResponse | None:
     if not auth_header:
         if request.url.path == "/metrics" and _is_metrics_request_allowed_without_auth(request):
             return None
-        if not _any_auth_configured():
+        if _allow_unauthenticated(request):
             logger.warning("auth: no auth provider configured — MCP endpoint is UNPROTECTED")
             return None
         _record_auth_failure("missing_header")
@@ -223,22 +223,22 @@ async def _verify_bearer(request: Request) -> JSONResponse | None:
         if pat_check.status_code != 404:
             return pat_check
 
-    local_check = validate_local_pat(request=request, token=token, required_scope=required_scope)
-    if local_check is not None:
-        if local_check.status_code == 200:
-            return await _authorize_scopes(request, requirement)
-        if local_check.status_code != 404:
-            return local_check
+    settings = get_settings()
+    if settings.runtime_environment() == "dev" and settings.auth_mode != "oauth":
+        local_check = validate_local_pat(
+            request=request, token=token, required_scope=required_scope
+        )
+        if local_check is not None:
+            if local_check.status_code == 200:
+                return await _authorize_scopes(request, requirement)
+            if local_check.status_code != 404:
+                return local_check
 
-    static_check = validate_static_pat(request=request, token=token)
-    if static_check is not None:
-        if static_check.status_code == 200:
-            return await _authorize_scopes(request, requirement)
-        return static_check
-
-    if not _any_auth_configured():
-        logger.warning("auth: no auth provider configured — MCP endpoint is UNPROTECTED")
-        return None
+        static_check = validate_static_pat(request=request, token=token)
+        if static_check is not None:
+            if static_check.status_code == 200:
+                return await _authorize_scopes(request, requirement)
+            return static_check
 
     _record_auth_failure("invalid_token")
     _log_auth_failure(request, reason="invalid_token")
@@ -333,8 +333,8 @@ async def _attempt_oauth_validation(
             required_scope=required_scope,
             timeout_seconds=settings.platform_api_timeout_seconds,
         )
-    except httpx.HTTPError as exc:
-        logger.warning("auth: oauth jwks validation failed: %s", str(exc))
+    except httpx.HTTPError:
+        logger.warning("auth: oauth jwks validation failed")
         return _service_unavailable("Token verification service unavailable")
 
     if result.ok:
@@ -670,8 +670,21 @@ def validate_static_pat(*, request: Request, token: str) -> JSONResponse | None:
         auth_method="api_token",
         bearer_token=token,
         client_id="legacy_pat",
+        workspace_id=settings.mcp_default_workspace_id,
     )
     return JSONResponse(status_code=200, content={})
+
+
+def _allow_unauthenticated(request: Request) -> bool:
+    settings = get_settings()
+    return (
+        settings.runtime_environment() == "dev"
+        and settings.mcp_allow_unauthenticated_local
+        and request.client is not None
+        and request.client.host in {"127.0.0.1", "::1", "testclient"}
+        and not request.headers.get("X-Forwarded-For")
+        and not _any_auth_configured()
+    )
 
 
 def _any_auth_configured() -> bool:
@@ -757,9 +770,6 @@ def _service_unavailable(detail: str) -> JSONResponse:
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
     if request.client:
         if request.client.host == "testclient":
             return "127.0.0.1"
@@ -768,44 +778,33 @@ def _client_ip(request: Request) -> str:
 
 
 def _metrics_source_ip(request: Request) -> str:
-    """Source IP for the unauthenticated ``/metrics`` allowlist.
-
-    Never trusts the LEFT-most ``X-Forwarded-For`` entry (it is client-supplied
-    and therefore spoofable — sending ``X-Forwarded-For: 127.0.0.1`` must not
-    grant the bypass). A pod-direct Prometheus scrape carries no XFF, so the
-    socket peer is authoritative; a request that reached us through the mesh edge
-    has the real client appended by the trusted gateway, so the RIGHT-most hop is
-    used. The ingress ``AuthorizationPolicy`` that denies ``/metrics`` on public
-    hosts is the primary control — this is defense-in-depth.
-    """
+    """Use a forwarded source only when the immediate proxy is trusted."""
+    if not request.client:
+        return "unknown"
+    peer = "127.0.0.1" if request.client.host == "testclient" else request.client.host
     forwarded = request.headers.get("X-Forwarded-For")
-    if forwarded:
-        hops = [part.strip() for part in forwarded.split(",") if part.strip()]
-        if hops:
-            return hops[-1]
-    if request.client:
-        if request.client.host == "testclient":
-            return "127.0.0.1"
-        return request.client.host
-    return "unknown"
+    if not forwarded:
+        return peer
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return "unknown"
+    proxies = get_settings().metrics_trusted_proxy_cidrs
+    if not any(address in ipaddress.ip_network(cidr) for cidr in proxies.split(",") if cidr):
+        return "unknown"
+    return forwarded.rsplit(",", 1)[-1].strip()
 
 
 def _is_metrics_request_allowed_without_auth(request: Request) -> bool:
-    client_ip = _metrics_source_ip(request)
     try:
-        ip_obj = ipaddress.ip_address(client_ip)
+        ip_obj = ipaddress.ip_address(_metrics_source_ip(request))
     except ValueError:
         return False
 
     settings = get_settings()
-    for cidr in settings.metrics_trusted_cidrs_list():
-        try:
-            if ip_obj in ipaddress.ip_network(cidr, strict=False):
-                return True
-        except ValueError:
-            logger.warning("auth: invalid CIDR in METRICS_TRUSTED_CIDRS: %s", cidr)
-            continue
-    return False
+    return any(
+        ip_obj in ipaddress.ip_network(cidr) for cidr in settings.metrics_trusted_cidrs_list()
+    )
 
 
 def _set_auth_context(

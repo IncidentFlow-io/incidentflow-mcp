@@ -1360,9 +1360,12 @@ def _compact_log_payload(
             continue
         selected.append(redacted_line)
 
+    tail_start = max(len(selected) - 120, 0)
     highlighted = [
-        line for line in selected if any(pattern in line.lower() for pattern in important_patterns)
-    ]
+        index
+        for index, line in enumerate(selected)
+        if any(pattern in line.lower() for pattern in important_patterns)
+    ][-40:]
     raw_data = payload.get("data")
     compact_data = dict(raw_data) if isinstance(raw_data, dict) else {}
     compact_data.pop("logs", None)
@@ -1371,14 +1374,19 @@ def _compact_log_payload(
     compact_data.pop("output", None)
     compact_data.update(
         {
-            "lines": selected[-120:],
-            "highlighted": highlighted[-40:],
+            "lines": selected[tail_start:],
+            "highlighted_line_indices": [
+                index - tail_start for index in highlighted if index >= tail_start
+            ],
             "line_count": len(lines),
             "returned_line_count": min(len(selected), 120),
             "skipped_debug_lines": skipped_debug,
             "compact": True,
         }
     )
+    earlier_highlights = [selected[index] for index in highlighted if index < tail_start]
+    if earlier_highlights:
+        compact_data["earlier_highlights"] = earlier_highlights
     truncated = len(selected) > 120
     if truncated:
         compact_data["truncated"] = True

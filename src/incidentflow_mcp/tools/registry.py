@@ -10,6 +10,7 @@ To add a new tool:
   2. Register the implementation in mcp/server.py using the same name.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -27,6 +28,8 @@ class ToolSpec:
     structured_output: bool | None = None
     required_integration: IntegrationType | None = None
     supports_shared_dev_fallback: bool = False
+    expensive: bool = False
+    expensive_if: Callable[[dict[str, Any]], bool] | None = None
 
     def __post_init__(self) -> None:
         if self.required_integration is None:
@@ -1126,6 +1129,7 @@ _TOOL_SPECS: list[ToolSpec] = [
     ),
     ToolSpec(
         name="grafana_metrics_query",
+        expensive_if=lambda args: all(args.get(key) for key in ("start", "end", "step")),
         title="Query Grafana Metrics",
         description=(
             "Runs a PromQL query against an approved Grafana datasource. Without start, end "
@@ -1189,6 +1193,7 @@ _TOOL_SPECS: list[ToolSpec] = [
     ),
     ToolSpec(
         name="analyze_dashboard_health",
+        expensive=True,
         title="Analyze Dashboard Health",
         description=(
             "Use this when you need a read-only health summary for an allow-listed Grafana "
@@ -1615,6 +1620,7 @@ _TOOL_SPECS: list[ToolSpec] = [
     ),
     ToolSpec(
         name="k8s_workload",
+        expensive_if=lambda args: args.get("detail", "analyze") == "analyze",
         title="Inspect Kubernetes Workload",
         description=(
             "Inspects one Deployment. detail=rollout: readiness, availability and rollout "

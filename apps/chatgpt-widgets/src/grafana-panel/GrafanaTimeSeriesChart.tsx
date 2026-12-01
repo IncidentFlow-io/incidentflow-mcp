@@ -31,7 +31,12 @@ export function GrafanaTimeSeriesChart({
   onSelectInterval
 }: ChartProps) {
   const Chart = panelView.visualization.type === "area" ? AreaChart : LineChart;
-  const hasData = panelView.data.length > 0 && panelView.series.length > 0;
+  const hasData = panelView.data.some((row) =>
+    panelView.series.some(({ key }) => {
+      const value = row[key];
+      return typeof value === "number" && Number.isFinite(value);
+    }),
+  );
 
   if (!hasData) {
     return <div className="chart-empty">No data returned for this panel.</div>;
@@ -103,7 +108,6 @@ export function GrafanaTimeSeriesChart({
                 fill={series.color ?? COLORS[index % COLORS.length]}
                 fillOpacity={panelView.visualization.stacked ? 0.45 : 0.16}
                 stackId={panelView.visualization.stacked ? "stack" : undefined}
-                connectNulls
                 dot={false}
                 strokeWidth={2}
               />
@@ -114,7 +118,6 @@ export function GrafanaTimeSeriesChart({
                 dataKey={series.key}
                 name={series.name}
                 stroke={series.color ?? COLORS[index % COLORS.length]}
-                connectNulls
                 dot={false}
                 strokeWidth={2}
               />

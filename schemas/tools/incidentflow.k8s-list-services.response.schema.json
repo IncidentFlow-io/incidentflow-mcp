@@ -101,18 +101,6 @@
               ],
               "default": null
             },
-            "data": {
-              "anyOf": [
-                {
-                  "additionalProperties": true,
-                  "type": "object"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
             "error": {
               "anyOf": [
                 {

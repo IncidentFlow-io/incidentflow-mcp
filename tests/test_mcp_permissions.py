@@ -114,7 +114,7 @@ def _client(monkeypatch: pytest.MonkeyPatch, scopes: list[str]) -> tuple[TestCli
         log_level="warning",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     repo = InMemoryTokenRepository()
     plaintext, token_id, token_hash = generate_pat()
     repo.save(
@@ -276,7 +276,7 @@ def test_introspected_api_key_scopes_and_exchange(monkeypatch) -> None:
         log_level="warning",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     calls: list[str] = []
 
@@ -363,7 +363,7 @@ def test_production_refuses_the_static_master_token(monkeypatch) -> None:
         log_level="warning",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     with pytest.raises(RuntimeError, match="INCIDENTFLOW_PAT"):
         create_app()
 
@@ -377,6 +377,6 @@ def test_production_refuses_to_start_without_real_auth(monkeypatch) -> None:
         log_level="warning",
         redis_url="redis://test-only",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     with pytest.raises(RuntimeError, match="Auth must be configured in production"):
         create_app()

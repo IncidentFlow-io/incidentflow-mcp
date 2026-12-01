@@ -11,16 +11,14 @@ on:
       - 'src/incidentflow_mcp/auth/**'
       - 'src/incidentflow_mcp/http/**'
       - 'src/incidentflow_mcp/version.py'
-      - 'src/incidentflow_mcp/config.py'
-      - 'src/incidentflow_mcp/observability/middleware.py'
-      - 'tests/test_tool_response_contracts.py'
-      - 'tests/test_schema_coverage.py'
-      - 'tests/test_schema_endpoints.py'
-      - 'tests/test_all_tools_contract.py'
-      - 'tests/test_tool_metadata.py'
-      - 'tests/test_mcp_permissions.py'
-      - 'tests/test_integration_status_tools.py'
-      - 'tests/test_async_orchestration.py'
+      - 'src/incidentflow_mcp/config/**'
+      - 'src/incidentflow_mcp/rate_limit/**'
+      - 'src/incidentflow_mcp/observability/**'
+      - 'src/incidentflow_mcp/app.py'
+      - 'src/incidentflow_mcp/logging_config.py'
+      - '.env.example'
+      - 'tests/**'
+      - 'scripts/benchmark_kubernetes_payloads.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/tool-contracts.yml'
@@ -35,16 +33,14 @@ on:
       - 'src/incidentflow_mcp/auth/**'
       - 'src/incidentflow_mcp/http/**'
       - 'src/incidentflow_mcp/version.py'
-      - 'src/incidentflow_mcp/config.py'
-      - 'src/incidentflow_mcp/observability/middleware.py'
-      - 'tests/test_tool_response_contracts.py'
-      - 'tests/test_schema_coverage.py'
-      - 'tests/test_schema_endpoints.py'
-      - 'tests/test_all_tools_contract.py'
-      - 'tests/test_tool_metadata.py'
-      - 'tests/test_mcp_permissions.py'
-      - 'tests/test_integration_status_tools.py'
-      - 'tests/test_async_orchestration.py'
+      - 'src/incidentflow_mcp/config/**'
+      - 'src/incidentflow_mcp/rate_limit/**'
+      - 'src/incidentflow_mcp/observability/**'
+      - 'src/incidentflow_mcp/app.py'
+      - 'src/incidentflow_mcp/logging_config.py'
+      - '.env.example'
+      - 'tests/**'
+      - 'scripts/benchmark_kubernetes_payloads.py'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/tool-contracts.yml'
@@ -57,6 +53,16 @@ jobs:
   validate:
     name: Validate response envelope and schema contracts
     runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 2s
+          --health-timeout 2s
+          --health-retries 10
 
     steps:
       - name: Checkout
@@ -85,38 +91,15 @@ jobs:
             exit 1
           fi
 
-      - name: Lint contract code
+      - name: Lint and verify formatting
         run: |
-          uv run ruff check \
-            src/incidentflow_mcp/auth/middleware.py \
-            src/incidentflow_mcp/tools/contracts.py \
-            src/incidentflow_mcp/tools/output_models.py \
-            src/incidentflow_mcp/mcp/server.py \
-            src/incidentflow_mcp/mcp/context.py \
-            src/incidentflow_mcp/mcp/errors.py \
-            src/incidentflow_mcp/mcp/compatibility/fastmcp_contracts.py \
-            scripts/generate_tool_schemas.py \
-            scripts/contract_check.py \
-            scripts/dump_tool_schemas.py \
-            tests/test_tool_response_contracts.py \
-            tests/test_schema_coverage.py \
-            tests/test_schema_endpoints.py \
-            tests/test_all_tools_contract.py \
-            tests/test_mcp_permissions.py \
-            tests/test_integration_status_tools.py
+          uv run ruff check .
+          uv run ruff format --check .
 
-      - name: Validate runtime response contracts
-        run: |
-          uv run pytest \
-            tests/test_tool_response_contracts.py \
-            tests/test_schema_coverage.py \
-            tests/test_schema_endpoints.py \
-            tests/test_all_tools_contract.py \
-            tests/test_tool_metadata.py \
-            tests/test_mcp_permissions.py \
-            tests/test_integration_status_tools.py \
-            tests/test_async_orchestration.py::test_structured_tool_exception_wraps_http_status_body \
-            tests/test_async_orchestration.py::test_fastmcp_unknown_tool_arguments_return_structured_validation_error
+      - name: Run Python tests and runtime response contracts
+        env:
+          INCIDENTFLOW_TEST_REDIS_URL: redis://127.0.0.1:6379
+        run: uv run pytest
 
       - name: In-process contract check (version + schemas + responses)
         run: uv run python scripts/contract_check.py

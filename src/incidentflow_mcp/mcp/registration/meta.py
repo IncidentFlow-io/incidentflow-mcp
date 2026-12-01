@@ -266,6 +266,8 @@ def _mcp_version_payload(settings: Settings) -> dict[str, Any]:
         "supported_schema_versions": list(SUPPORTED_SCHEMA_VERSIONS),
         "deprecated_api_versions": list(DEPRECATED_API_VERSIONS),
         "environment": environment,
+        "build_environment": settings.build_environment(),
+        "build_environment_mismatch": settings.build_environment_mismatch(),
         "tag": tag,
         "commit": (settings.mcp_build_commit or "").strip() or None,
         "built_at": (settings.mcp_build_built_at or "").strip() or None,

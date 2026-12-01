@@ -124,7 +124,7 @@ def test_end_to_end_slow_tool_over_sse_gets_timeout_envelope(
         tool_limit_authenticated_per_min=100,
         expensive_tools="",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     app = create_app()
 
@@ -192,7 +192,7 @@ def test_end_to_end_concurrent_calls_respect_the_slot_limit(
         tool_limit_authenticated_per_min=100,
         expensive_tools="",
     )
-    monkeypatch.setattr("incidentflow_mcp.config._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
     monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
     app = create_app()
     state = {"running": 0, "peak": 0}
@@ -238,3 +238,143 @@ def test_end_to_end_concurrent_calls_respect_the_slot_limit(
     assert errors, "at least one call must be rejected by the slot limit"
     assert {e["details"]["reason"] for e in errors} == {"concurrency_limit"}
     assert follow_up.get("isError") is not True
+
+
+def test_protocol_cancel_notification_cannot_target_a_different_stateless_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    settings = Settings(
+        _env_file=None,
+        incidentflow_pat="test-secret-token",
+        platform_api_base_url=None,
+        environment="test",
+        redis_url="redis://test-only",
+        expensive_tools="",
+    )
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
+    app = create_app()
+    started, finish = Event(), Event()
+
+    async def probe() -> dict:
+        started.set()
+        try:
+            assert await asyncio.to_thread(finish.wait, 2)
+            return {"completed": True}
+        finally:
+            assert finish.is_set()
+
+    _add_hardened_tool(app, probe, "cancel_probe")
+    headers = {
+        "Authorization": "Bearer test-secret-token",
+        "Accept": "application/json, text/event-stream",
+    }
+    with TestClient(app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        running = pool.submit(
+            client.post,
+            "/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "id": 42,
+                "method": "tools/call",
+                "params": {"name": "cancel_probe", "arguments": {}},
+            },
+        )
+        try:
+            assert started.wait(2)
+            notification = client.post(
+                "/mcp",
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "method": "notifications/cancelled",
+                    "params": {"requestId": 42},
+                },
+            )
+            assert notification.status_code == 202
+        finally:
+            finish.set()
+        response = running.result(timeout=3)
+    frames = [
+        line.removeprefix("data: ")
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert json.loads(frames[-1])["result"]["structuredContent"]["data"] == {"completed": True}
+
+
+async def test_asgi_disconnect_cancels_the_sdk_tool_before_shutdown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = Settings(
+        _env_file=None,
+        incidentflow_pat="test-secret-token",
+        platform_api_base_url=None,
+        environment="test",
+        redis_url="redis://test-only",
+        expensive_tools="",
+    )
+    monkeypatch.setattr("incidentflow_mcp.config.settings._settings", settings)
+    monkeypatch.setattr("incidentflow_mcp.auth.repository._repo", InMemoryTokenRepository())
+    app = create_app()
+    started, disconnected, cleaned_up = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    supplied_body = False
+
+    async def probe() -> dict:
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        finally:
+            cleaned_up.set()
+        return {"completed": True}
+
+    async def receive() -> dict:
+        nonlocal supplied_body
+        if not supplied_body:
+            supplied_body = True
+            return {
+                "type": "http.request",
+                "body": json.dumps(
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 42,
+                        "method": "tools/call",
+                        "params": {"name": "disconnect_probe", "arguments": {}},
+                    }
+                ).encode(),
+                "more_body": False,
+            }
+        await disconnected.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(_message: dict) -> None:
+        pass
+
+    _add_hardened_tool(app, probe, "disconnect_probe")
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/mcp",
+        "raw_path": b"/mcp",
+        "query_string": b"",
+        "client": ("127.0.0.1", 1234),
+        "server": ("test", 80),
+        "headers": [
+            (b"authorization", b"Bearer test-secret-token"),
+            (b"accept", b"application/json, text/event-stream"),
+            (b"content-type", b"application/json"),
+        ],
+    }
+    async with app.router.lifespan_context(app), asyncio.timeout(3):
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(app(scope, receive, send))
+            await started.wait()
+            disconnected.set()
+            await cleaned_up.wait()

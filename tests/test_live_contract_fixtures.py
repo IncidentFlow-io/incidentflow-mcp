@@ -27,12 +27,12 @@ _FIXTURE = Path(__file__).parent / "fixtures" / "live_dev_responses_2026-12-01.j
 _RESPONSES: dict[str, Any] = json.loads(_FIXTURE.read_text())["responses"]
 
 
-@pytest.mark.parametrize("keep_legacy", [True, False])
 @pytest.mark.parametrize("tool_name", sorted(_RESPONSES))
-def test_live_payload_validates_against_strict_schema(tool_name: str, keep_legacy: bool) -> None:
+def test_live_payload_validates_against_strict_schema(tool_name: str) -> None:
     payload = _RESPONSES[tool_name]
     if tool_name in K8S_NESTED_DATA_TOOLS:
-        payload = flatten_kubernetes_data(payload, keep_legacy=keep_legacy)
+        payload = flatten_kubernetes_data(payload)
+        assert "data" not in payload
     payload = quarantine_unknown_fields(tool_name, payload)
 
     assert schema_mode_for(tool_name) == "strict"

@@ -546,7 +546,7 @@ async def test_slack_alerts_list_rejects_zero_limit_before_slack_access(
 
     monkeypatch.setattr(PlatformEntitlementsClient, "get", writable_entitlements)
     monkeypatch.setattr(
-        "incidentflow_mcp.config._settings",
+        "incidentflow_mcp.config.settings._settings",
         Settings(_env_file=None, environment="development", redis_url="redis://test-only"),
     )
 

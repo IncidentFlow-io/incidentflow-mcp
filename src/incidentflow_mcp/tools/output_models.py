@@ -104,6 +104,8 @@ class MCPVersionData(BaseModel):
     supported_schema_versions: list[str]
     deprecated_api_versions: list[str]
     environment: str
+    build_environment: str | None = None
+    build_environment_mismatch: bool | None = None
     tag: str | None = None
     commit: str | None = None
     built_at: str | None = None
@@ -199,9 +201,7 @@ class K8sConnectionHealthData(BaseModel):
 # ---------------------------------------------------------------------------
 # Kubernetes — strict top level (agent items stay opaque)
 #
-# Resource fields sit at the top level of `data` (audit item 8). `data` is the
-# deprecated v1 nested copy (MCP_K8S_LEGACY_NESTED_DATA) and also keeps inner keys
-# that clash with an outer one (e.g. the pod `status` object of k8s_inspect_pod).
+# Resource fields sit at the top level of the response's data object.
 # Unknown upstream keys are moved into `extensions` by the contract wrapper.
 # ---------------------------------------------------------------------------
 class _K8sCommandBase(BaseModel):
@@ -213,7 +213,6 @@ class _K8sCommandBase(BaseModel):
     truncated: bool | None = None
     connection: ClusterConnection | None = None
     warnings: list[str] = Field(default_factory=list)
-    data: dict[str, Any] | None = None
     extensions: dict[str, Any] | None = None
 
 
@@ -266,7 +265,8 @@ class K8sPodLogsData(_K8sCommandBase):
 
     logs: str | None = None
     lines: list[str] | None = None
-    highlighted: list[str] | None = None
+    highlighted_line_indices: list[int] | None = None
+    earlier_highlights: list[str] | None = None
     line_count: int | None = None
     returned_line_count: int | None = None
     skipped_debug_lines: int | None = None
@@ -287,6 +287,7 @@ class K8sInspectPodData(_K8sDiagnosisBase):
     """`k8s_inspect_pod` — detail=status | describe | debug."""
 
     pod: dict[str, Any] | None = None
+    pod_status: dict[str, Any] | None = None
     containers: list[Any] | None = None
     events: list[Any] | None = None
     diagnosis: dict[str, Any] | None = None
@@ -319,7 +320,6 @@ class K8sOverviewData(BaseModel):
     status: str | None = None
     error: dict[str, Any] | str | None = None
     command_id: str | None = None
-    data: dict[str, Any] | None = None
     agent_online: bool | None = None
     cluster_health: str | None = None
     cluster_id: str | None = None
@@ -461,6 +461,7 @@ class GrafanaMetricsQueryData(_GrafanaBase):
     series_total: int | None = None
     series_with_samples: int | None = None
     empty_series: dict[str, Any] | None = None
+    dataset: dict[str, int] | None = None
     no_data: bool | None = None
 
 
@@ -561,6 +562,8 @@ class KnowledgeUpsertData(BaseModel):
     entry_id: str | None = None
     point_id: str | None = None
     text_hash: str | None = None
+    persistence_state: Literal["committed", "not_written"] | None = None
+    indexing_state: Literal["indexed", "not_indexed"] | None = None
     dry_run: bool | None = None
     validated: bool | None = None
     # dry-run echoes the document that *would* be written (a payload dict).

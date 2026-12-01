@@ -204,12 +204,11 @@ How to read the overlapping fields:
 - **Kubernetes resource fields are top level** (2026-12-01): `data.namespaces`,
   `data.pods`, `data.events`, `data.lines`, `data.rollout`, … for
   `k8s_list_*`, `k8s_get_pod_logs`, `k8s_inspect_pod` and `k8s_workload`. v1
-  returned them one level deeper (`data.data.namespaces`). That nested object is
-  still returned as a **deprecated alias** under `data.data` while
-  `MCP_K8S_LEGACY_NESTED_DATA=true` (default in v1; removed in v2). An inner key
-  that clashes with a different top-level value (for example the pod `status`
-  object of `k8s_inspect_pod` next to the call-level `status`) keeps the
-  top-level value and stays under `data.data` even with the alias turned off.
+  returned them one level deeper (`data.data.namespaces`). Update consumers to
+  the canonical fields. Pod health status is now `data.pod_status` and the
+  command status remains `data.status`. Compact logs use zero-based
+  `highlighted_line_indices` into `lines`. Highlights outside the returned tail
+  are in `earlier_highlights`.
 - `grafana_connection_health.ok` / `status` and `k8s_connection_health.status`
   describe the integration's health, not the call.
 - Collections use `returned` for the size of the list in this response and
@@ -230,31 +229,110 @@ How to read the overlapping fields:
 | `entry_id` | v1 alias of `ui_id`; always the same value. |
 | `point_id` | Vector point id. |
 
-`knowledge_upsert` also keeps `id` (v1 name of `document_id`). Before this,
-`knowledge_get` reported the UI UUID as `document_id` and `null` as
-`knowledge_id`, while search reported the slug for both.
+`knowledge_upsert` also keeps `id` (v1 name of `document_id`). A successful
+write or unchanged re-save returns `persistence_state: "committed"` and
+`indexing_state: "indexed"` after PostgreSQL commits and Qdrant acknowledges the
+current point. Dry runs return `not_written` and `not_indexed` after local
+validation. Older Platform API versions can omit these states and the UI UUID.
 
 ### Grafana
 
-- Series that have no samples in the window (Prometheus drops NaN steps, e.g.
-  `histogram_quantile` on idle labels) are not returned in `series`; they are
-  counted in `empty_series` (`count`, first 10 `labels`) with a warning, and
-  `no_data: true` is set when every matched series is empty.
+- Metrics and dashboard analysis expose `dataset` for queried source series,
+  numeric samples, explicit nulls, invalid values and invalid timestamps.
+  `series_returned` counts the returned collection. Compact mode summarizes
+  series without numeric samples in `empty_series`. Successful queries with
+  zero numeric samples set `no_data: true`, including queries with zero source series.
+- Panel views report source counts in `query.dataset` and numeric display
+  points in `query.numericSamplesReturned`. `samplesReturned` counts timestamp
+  rows. `seriesTruncated`, `targetsSkipped` and `downsampled` identify display
+  and query limits. Nulls and invalid values at valid timestamps render as gaps.
+  `inferredGaps` counts breaks inserted when the source skipped expected steps.
+  Sampling can reduce the number of displayed gaps.
 - With `include_queries=true` each PromQL expression is returned once, in
   `panel_queries`; the matching panel target keeps its `refId` and
   `expr_ref: "panel_queries"` instead of a second copy of `expr`.
 
-## Runtime output validation
+## Production rollout checks
 
-- `format: date-time` is **not** enforced by the MCP SDK's structured-output
-  validation (the low-level server validates without a format checker). It is
-  enforced by our own validators: the dev/CI runtime check and the contract tests.
-- Setting `MCP_STRICT_OUTPUT_VALIDATION` (default: on outside production, off in
-  production) makes the tool wrapper validate every success envelope against its
-  published schema with a date-time format checker and fail loud on drift. Prod
-  skips this extra check. The MCP SDK's own `outputSchema` check runs
-  everywhere; unknown upstream top-level fields are moved to `extensions` first
-  (see above), so they never fail a live call.
+Deploy Platform API first so knowledge writes return both identifiers and
+persistence states. Verify a write in a test workspace, an unchanged re-save, a
+get by document ID and UI UUID, and retrieval by an identifier in the Markdown.
+Check the returned text hash against the saved Markdown. Run the identifier
+backfill for one workspace at a time from the Platform API directory. The first
+command previews eligible points and the second applies the scoped update.
+
+```bash
+uv run python scripts/backfill_memory_types.py --identifier-workspace "$WORKSPACE_ID"
+uv run python scripts/backfill_memory_types.py --identifier-workspace "$WORKSPACE_ID" --apply
+uv run python scripts/benchmark_knowledge_retrieval.py
+```
+
+Roll the MCP replicas as a group or drain old replicas before admitting traffic
+through the new ones. The old Redis counters and the new per-call leases use
+different key formats. Mixed builds enforce separate slot limits. Verify the
+registered tool count and strict schemas, then verify consumers read canonical
+Kubernetes fields. Remove `MCP_K8S_LEGACY_NESTED_DATA` from deployment overrides
+and local dotenv files. Verify a Grafana zero-value series, an all-gap series,
+and a capped panel. Roll back to the previous MCP image if a consumer cannot
+migrate. Reverting the Platform API build leaves the added keyword payloads inert.
+
+An optional `HTTP_CONCURRENCY_LIMIT` caps transport connections and tasks per
+Uvicorn process. The Redis admission limit is per tool and per configured
+identity bucket (principal by default, workspace when the authenticated bucket
+scope is `workspace`). The queue limit covers admission, and the execution
+deadline starts after admission. Transport adds a five-second response grace
+period. Upstream client timeouts continue to apply inside execution. A
+distributed admission failure returns retryable `INTEGRATION_UNAVAILABLE`.
+Monitor `incidentflow_mcp_tool_execution_seconds`, the existing request
+duration, queue wait, cancellation, and Redis error metrics.
+
+A stateless `notifications/cancelled` sent in a separate HTTP request has no
+session in which to find the running request. Disconnecting the original SSE
+stream cancels its polling or synchronous execution. Once a durable job is
+admitted, expiry of the MCP polling budget returns its ID and latest known state.
+The worker uses the runner role's execution ceiling per attempt and applies the
+existing retry and dead-letter policy. Redis stream reclaim waits beyond the
+handler ceiling to leave time for result writeback. This is a per-attempt limit.
+
+Verify lease recovery and timing against an isolated Redis with:
+
+```bash
+INCIDENTFLOW_TEST_REDIS_URL=redis://127.0.0.1:6379 \
+  uv run pytest -qs tests/test_tool_execution_budget.py::test_two_replicas_share_redis_leases
+uv run python scripts/benchmark_kubernetes_payloads.py
+```
+
+## Configuration policy
+
+| Settings | Current behavior |
+|---|---|
+| `MCP_OUTPUT_VALIDATION_MODE` | `enforce` in dev/staging and `observe` in production by default. |
+| `MCP_STRICT_OUTPUT_VALIDATION` | Compatibility fallback. `true` maps to `enforce`, `false` maps to `off`. The new setting takes precedence. |
+| `EXPENSIVE_TOOLS` | Unset uses the registry. A comma-separated value replaces the classification. An empty value disables the extra bucket. |
+| `TOOL_TIMEOUT_OVERRIDES` | Comma-separated `tool=seconds` entries. Unknown tool names, duplicate overrides and values outside 1–3,600 seconds fail validation. |
+| `TOOL_CONCURRENCY_AUTHENTICATED` / `TOOL_CONCURRENCY_FREE` | Two concurrent executions per tool and authenticated bucket by default. The former alias takes precedence. |
+| `TOOL_CONCURRENCY_QUEUE_TIMEOUT_SECONDS` / `TOOL_CONCURRENCY_MAX_QUEUED` | Up to five seconds and eight Redis queue leases per tool and identity bucket. Zero for either setting disables waiting. |
+| `RATE_LIMIT_AUTHENTICATED_PER_MIN` / `RATE_LIMIT_FREE_PER_MIN`, `TOOL_LIMIT_AUTHENTICATED_PER_MIN` / `TOOL_LIMIT_FREE_PER_MIN` | Each first alias takes precedence. Rate-limit scopes are `principal`, `workspace` and `ip`. |
+| `METRICS_TRUSTED_CIDRS` / `METRICS_TRUSTED_PROXY_CIDRS` | Networks must be valid CIDRs. Forwarded source addresses are used only from configured proxy peers. |
+
+Full validation uses the published Draft 2020-12 response schema, including the
+date-time format checker. `observe` records a structured event and increments
+`incidentflow_mcp_output_schema_violations_total` with tool and mode. `enforce`
+also replaces the invalid response with a structured error. `off` skips the
+extra checker. The SDK's structural output check, strict inputs, authorization
+and credential redaction apply in every mode.
+
+The registry applies the extra bucket to dashboard analysis, range metrics,
+and workload analysis. The same workload tool's rollout-only mode uses the
+standard bucket. These buckets govern MCP invocations. Runner timeouts and
+durable job deadlines are owned by the worker.
+
+Use the Helm `env` keys for managed settings and keep `extraEnv` for
+deployment-specific overrides. Helm already references the existing Redis,
+Platform API and OAuth exchange Secret keys. Remove obsolete workspace and
+Kubernetes response overrides before rolling the new image. Exercise dev
+OAuth, managed PAT, and consumer parsing before production promotion. To
+roll back, restore the previous image and its matching configuration together.
 
 ## Publication + verification
 

@@ -10,10 +10,12 @@ from __future__ import annotations
 import copy
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import yaml
 
 from incidentflow_mcp.app import create_app
+from incidentflow_mcp.config import Settings
 from incidentflow_mcp.tools.registry import get_tool_specs
 from incidentflow_mcp.tools.schemas import (
     Alert,
@@ -547,8 +549,9 @@ def _annotate_existing_paths(spec: dict[str, Any]) -> None:
 
 
 def generate_openapi() -> dict[str, Any]:
-    app = create_app()
-    spec = app.openapi()
+    settings = Settings.model_construct(host="127.0.0.1", mcp_allow_unauthenticated_local=True)
+    with patch("incidentflow_mcp.config.settings._settings", settings):
+        spec = create_app().openapi()
 
     spec["info"]["title"] = "IncidentFlow MCP API"
     spec["info"]["description"] = (
