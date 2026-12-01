@@ -378,11 +378,11 @@ def normalize_polled_external_status_job(
             else job.get("result")
         )
         if response_mode == "compact" and status == "succeeded":
-            return (
-                normalized_result
-                if isinstance(normalized_result, dict)
-                else {"mode": "completed", "job_status": status, "result": normalized_result}
-            )
+            # Only a compacted provider report is returned bare; any other result
+            # shape stays wrapped so the response always matches one variant.
+            if isinstance(normalized_result, dict) and "check_status" in normalized_result:
+                return normalized_result
+            return {"mode": "completed", "job_status": status, "result": normalized_result}
         payload: dict[str, Any] = {
             "mode": "completed",
             "job_id": job_id,

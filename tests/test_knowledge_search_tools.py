@@ -265,3 +265,41 @@ def test_search_response_full_mode_keeps_legacy_lists_flagged_deprecated() -> No
     assert full["results"] == [hit]
     assert full["publicResults"] == [hit]
     assert full["deprecated_fields"] == ["publicResults", "workspaceResults"]
+
+
+def test_knowledge_ids_are_normalized_to_one_contract() -> None:
+    """search (old platform) and get (UI-id lookup) report the same id fields."""
+    from incidentflow_mcp.tools.knowledge_search_tools import normalize_knowledge_ids
+    from incidentflow_mcp.tools.knowledge_tools import knowledge_ids
+
+    search_item = {
+        "sourceScope": "workspace",
+        "metadata": {
+            "point_id": "p-1",
+            "document_id": "knowledge-audit",
+            "knowledge_id": "",
+            "incident_id": "knowledge-audit",
+        },
+    }
+    get_item = {
+        "sourceScope": "workspace",
+        "metadata": {
+            "entry_id": "u-1",
+            "ui_id": "u-1",
+            "document_id": "knowledge-audit",
+            "knowledge_id": None,
+            "point_id": "p-1",
+        },
+    }
+    public_item = {"sourceScope": "public", "metadata": {"source_path": "a.mdx"}}
+
+    keys = {"document_id", "knowledge_id", "ui_id", "entry_id", "point_id"}
+    search_meta = normalize_knowledge_ids(search_item)["metadata"]
+    get_meta = normalize_knowledge_ids(get_item)["metadata"]
+    assert {k: search_meta[k] for k in keys} == knowledge_ids(
+        document_id="knowledge-audit", ui_id=None, point_id="p-1"
+    )
+    assert {k: get_meta[k] for k in keys} == knowledge_ids(
+        document_id="knowledge-audit", ui_id="u-1", point_id="p-1"
+    )
+    assert normalize_knowledge_ids(public_item) == public_item

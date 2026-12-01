@@ -1,39 +1,4 @@
 {
-  "$defs": {
-    "MetricSample": {
-      "properties": {
-        "timestamp": {
-          "type": "number"
-        },
-        "value": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "timestamp",
-        "value"
-      ],
-      "type": "object"
-    },
-    "MetricSeries": {
-      "additionalProperties": true,
-      "properties": {
-        "metric": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "samples": {
-          "items": {
-            "$ref": "#/$defs/MetricSample"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    }
-  },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.grafana-metrics-query.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -47,11 +12,47 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
+          "additionalProperties": false,
+          "description": "`grafana_metrics_query` \u2014 instant or range result.",
           "properties": {
             "datasource_uid": {
               "default": "",
               "type": "string"
+            },
+            "empty_series": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "extensions": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "no_data": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "query": {
               "default": "",
@@ -63,9 +64,54 @@
             },
             "series": {
               "items": {
-                "$ref": "#/$defs/MetricSeries"
+                "additionalProperties": true,
+                "type": "object"
               },
               "type": "array"
+            },
+            "series_returned": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "series_total": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "series_with_samples": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "truncated": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "warning": {
               "anyOf": [
@@ -77,6 +123,12 @@
                 }
               ],
               "default": null
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "type": "object"

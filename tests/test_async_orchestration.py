@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 
@@ -2071,3 +2072,113 @@ async def test_external_status_check_rejects_explicit_workspace_scope_mismatch()
             response_mode="compact",
             token_workspace_id="ws_from_token",
         )
+
+
+class _SlowK8sHealthClient(FakeK8sHealthClient):
+    """Each agent round trip costs `delay` seconds; tracks peak concurrency."""
+
+    def __init__(self, *args: object, delay: float, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self.delay = delay
+        self.in_flight = 0
+        self.peak = 0
+
+    async def send_agent_command(self, **kwargs: object) -> dict:  # type: ignore[override]
+        self.in_flight += 1
+        self.peak = max(self.peak, self.in_flight)
+        try:
+            await asyncio.sleep(self.delay)
+            return await super().send_agent_command(**kwargs)  # type: ignore[arg-type]
+        finally:
+            self.in_flight -= 1
+
+
+def _healthy_fixture() -> dict[tuple[str, str], dict]:
+    ns = "incidentflow-prod"
+    return {
+        ("k8s.list_namespaces", ""): {
+            "status": "succeeded",
+            "data": {"namespaces": [{"name": ns}]},
+        },
+        ("k8s.list_pods", ns): {
+            "status": "succeeded",
+            "data": {"pods": [{"name": "api-1", "namespace": ns}]},
+        },
+        ("k8s.list_events", ns): {"status": "succeeded", "data": {"events": []}},
+        ("k8s.list_deployments", ns): {"status": "succeeded", "data": {"deployments": []}},
+        ("k8s.list_services", ns): {"status": "succeeded", "data": {"services": []}},
+        ("k8s.get_pod_logs", ns): {"status": "succeeded", "data": {"logs": "ok"}},
+    }
+
+
+@pytest.mark.asyncio
+async def test_k8s_connection_health_runs_permission_probes_concurrently() -> None:
+    """6 agent round trips used to run back to back; now the critical path is 3."""
+    delay = 0.1
+    client = _SlowK8sHealthClient(
+        [{"cluster_id": "cluster_prod", "name": "prod", "connected": True}],
+        _healthy_fixture(),
+        delay=delay,
+    )
+    started = asyncio.get_running_loop().time()
+    payload = await _k8s_connection_health_payload(client=client, bearer_token="token")
+    elapsed = asyncio.get_running_loop().time() - started
+
+    assert len(client.dispatch_calls) == 6
+    assert client.peak == 4  # pods (-> logs), events, deployments, services in parallel
+    # namespaces -> pods -> logs: three round trips, not six.
+    assert elapsed < delay * 4.5
+    assert all(payload["permissions"].values())
+    assert "permission_probes_ms" in payload["latency_breakdown"]
+
+
+@pytest.mark.asyncio
+async def test_k8s_rbac_section_reuses_health_probes() -> None:
+    from incidentflow_mcp.mcp.services import kubernetes_commands as commands
+
+    client = FakeK8sHealthClient(
+        [{"cluster_id": "cluster_prod", "name": "prod", "connected": True}],
+        _healthy_fixture(),
+    )
+    payload = await _k8s_connection_health_payload(client=client, bearer_token="token")
+    probes = commands.pop_internal_probes(payload)
+    rbac = commands._rbac_payload_from_probes(probes)
+    agent = commands.agent_status_from_health(payload)
+
+    assert len(client.dispatch_calls) == 6  # no second probe pass for rbac
+    assert client.list_calls == 1  # no second cluster lookup for the agent section
+    assert {key for key, value in rbac["permissions"].items() if value["allowed"]} == {
+        "list_namespaces",
+        "list_pods",
+        "get_logs",
+        "list_events",
+        "list_deployments",
+        "list_services",
+    }
+    K8sRbacCheckData.model_validate(rbac)
+    assert agent["status"] == "connected" and agent["cluster_id"] == "cluster_prod"
+    assert "_incidentflow_k8s_probes" not in payload
+
+
+@pytest.mark.asyncio
+async def test_namespace_overview_skips_redundant_agent_round_trips() -> None:
+    """One namespace: no list_namespaces, and the access-check pods list is reused."""
+    from incidentflow_mcp.mcp.services.kubernetes_commands import _k8s_cluster_overview_payload
+
+    fixture = _healthy_fixture()
+    client = FakeK8sHealthClient(
+        [{"cluster_id": "cluster_prod", "name": "prod", "connected": True}], fixture
+    )
+    prefetched = fixture[("k8s.list_pods", "incidentflow-prod")]
+
+    overview = await _k8s_cluster_overview_payload(
+        client=client,
+        bearer_token="token",
+        cluster_id="cluster_prod",
+        namespace="incidentflow-prod",
+        prefetched_pods=prefetched,
+    )
+
+    actions = sorted(action for action, _ in client.dispatch_calls)
+    assert actions == ["k8s.list_deployments", "k8s.list_events", "k8s.list_services"]
+    assert overview["pods_total"] == 1

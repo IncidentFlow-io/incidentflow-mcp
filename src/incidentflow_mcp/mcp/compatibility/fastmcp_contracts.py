@@ -24,9 +24,11 @@ from jsonschema import Draft202012Validator, FormatChecker
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.exceptions import UrlElicitationRequiredError
 from mcp.types import CallToolResult, TextContent
+from pydantic import BaseModel
 
 from incidentflow_mcp import integration_health
 from incidentflow_mcp.auth.context import get_current_auth_context
+from incidentflow_mcp.config import get_settings
 from incidentflow_mcp.mcp.errors import (
     _code_for_http_status,
     is_tool_error,
@@ -116,6 +118,106 @@ def nested_kubernetes_failure(result: Any) -> dict[str, Any] | None:
         "retryable": False,
         "details": {"agent_status": result.get("status")},
     }
+
+
+# Kubernetes tools whose handlers wrap the agent result as ``{"status", "data": {...}}``.
+K8S_NESTED_DATA_TOOLS = frozenset(
+    {
+        "k8s_list_namespaces",
+        "k8s_list_pods",
+        "k8s_get_pod_logs",
+        "k8s_list_events",
+        "k8s_list_deployments",
+        "k8s_list_services",
+        "k8s_inspect_pod",
+        "k8s_workload",
+    }
+)
+
+
+def flatten_kubernetes_data(result: Any, *, keep_legacy: bool) -> Any:
+    """Lift the agent's inner ``data`` object to the top level of the tool data.
+
+    v1 returned ``data.data.namespaces``; the canonical place is now
+    ``data.namespaces``. An inner key that clashes with a different outer value
+    (``status``, ``error``, the pod ``status`` object of k8s_inspect_pod) keeps
+    the outer value at the top level and stays under ``data``. With
+    ``keep_legacy`` the whole nested object stays under ``data`` (deprecated
+    v1 alias); otherwise ``data`` only carries those clashing keys.
+    """
+
+    if not isinstance(result, dict):
+        return result
+    inner = result.get("data")
+    if not isinstance(inner, dict):
+        return result
+    flattened = {key: value for key, value in result.items() if key != "data"}
+    clashes: dict[str, Any] = {}
+    for key, value in inner.items():
+        if key not in flattened:
+            flattened[key] = value
+        elif flattened[key] != value:
+            clashes[key] = value
+    if keep_legacy:
+        flattened["data"] = inner
+    elif clashes:
+        flattened["data"] = clashes
+    return flattened
+
+
+_EXTENSIONS_FIELD = "extensions"
+_reported_drift: set[tuple[str, str]] = set()
+
+
+def quarantine_unknown_fields(tool_name: str, result: Any) -> Any:
+    """Keep a strict top level when an upstream adds a field we do not know yet.
+
+    Tools whose strict data model declares ``extensions`` pass platform-api or
+    agent payloads through. The MCP SDK validates ``structuredContent`` against
+    ``outputSchema`` (``additionalProperties: false``) in every environment, so
+    an unknown upstream key would fail the call. Unknown keys are moved under
+    ``extensions`` instead and logged once per tool and key as contract drift.
+    """
+
+    if not isinstance(result, dict):
+        return result
+    allowed = _strict_fields_with_extensions(tool_name)
+    if allowed is None:
+        return result
+    unknown = [key for key in result if key not in allowed]
+    if not unknown:
+        return result
+    cleaned = {key: value for key, value in result.items() if key in allowed}
+    extensions = dict(cleaned.get(_EXTENSIONS_FIELD) or {})
+    for key in unknown:
+        extensions[key] = result[key]
+        if (tool_name, key) not in _reported_drift:
+            _reported_drift.add((tool_name, key))
+            logger.warning(
+                "mcp_output_contract_drift tool=%s field=%s moved_to=extensions",
+                tool_name,
+                key,
+            )
+    cleaned[_EXTENSIONS_FIELD] = extensions
+    return cleaned
+
+
+def _strict_fields_with_extensions(tool_name: str) -> frozenset[str] | None:
+    from incidentflow_mcp.tools.output_models import TOOL_OUTPUT_MODELS
+
+    model = TOOL_OUTPUT_MODELS.get(tool_name)
+    if not isinstance(model, type) or not issubclass(model, BaseModel):
+        return None
+    if model.model_config.get("extra") != "forbid":
+        return None
+    names = {
+        field.serialization_alias or field.alias or name
+        for name, field in model.model_fields.items()
+    }
+    names.update(model.model_fields)
+    if _EXTENSIONS_FIELD not in names:
+        return None
+    return frozenset(names)
 
 
 def _nested_argocd_failure(result: Any) -> dict[str, Any] | None:
@@ -276,6 +378,12 @@ async def _run_tool_enveloped(tool: Any, arguments: dict[str, Any], context: Any
         nested_failure = nested_kubernetes_failure(result)
         if nested_failure is not None:
             return _error_result(tool.name, nested_failure, request_id)
+
+    if tool.name in K8S_NESTED_DATA_TOOLS:
+        result = flatten_kubernetes_data(
+            result, keep_legacy=get_settings().mcp_k8s_legacy_nested_data
+        )
+    result = quarantine_unknown_fields(tool.name, result)
 
     # Argo CD reads report upstream failures as ``ok: false`` data; they are errors.
     if tool.name.startswith("argocd_") and tool.name != "argocd_connection_health":

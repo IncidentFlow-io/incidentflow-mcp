@@ -1,4 +1,46 @@
 {
+  "$defs": {
+    "ClusterConnection": {
+      "additionalProperties": true,
+      "description": "Shared-dev connection context injected by _with_integration_context.",
+      "properties": {
+        "cluster": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "environment": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "source": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "type": "object"
+    }
+  },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.k8s-list-namespaces.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -12,9 +54,42 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
-          "description": "list_namespaces / get_rollout_status \u2014 opaque agent payload.",
+          "additionalProperties": false,
+          "description": "`k8s_list_namespaces`.",
           "properties": {
+            "command_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "complete": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "connection": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ClusterConnection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "data": {
               "anyOf": [
                 {
@@ -42,6 +117,22 @@
               ],
               "default": null
             },
+            "extensions": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "namespaces": {
+              "items": {},
+              "type": "array"
+            },
             "status": {
               "anyOf": [
                 {
@@ -52,6 +143,34 @@
                 }
               ],
               "default": null
+            },
+            "summary": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "truncated": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "type": "object"

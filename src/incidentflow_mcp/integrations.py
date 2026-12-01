@@ -94,6 +94,12 @@ class IntegrationStatusService:
     def clear_cache(cls) -> None:
         cls._status_cache.clear()
 
+    @classmethod
+    def invalidate_workspace(cls, workspace_id: str | None) -> None:
+        """Drop one workspace's cached statuses, e.g. after a live read refreshed a count."""
+        if workspace_id:
+            cls._status_cache.pop(str(workspace_id), None)
+
     async def get_statuses(
         self,
         principal: IncidentFlowPrincipal,

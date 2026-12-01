@@ -2,6 +2,8 @@
 Unit tests for the incident_summary tool.
 """
 
+from typing import ClassVar
+
 import pytest
 from pydantic import ValidationError
 
@@ -129,7 +131,7 @@ async def test_registered_incident_summary_reads_resolved_incident_from_platform
             return None
 
     class FakeMCP:
-        tools = {}
+        tools: ClassVar[dict] = {}
 
         def tool(self, **metadata):
             def register(function):

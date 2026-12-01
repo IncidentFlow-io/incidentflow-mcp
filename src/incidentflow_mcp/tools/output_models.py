@@ -27,14 +27,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, RootModel
 
 # Reused existing output models.
-from incidentflow_mcp.tools.argocd import ArgoCDOutput
 from incidentflow_mcp.tools.grafana import (
-    AnalyzeOutput,
-    DashboardDetailOutput,
     GrafanaConnectionHealthOutput,
     ListDashboardsOutput,
-    PanelViewOutput,
-    QueryOutput,
 )
 from incidentflow_mcp.tools.integration_guide import IntegrationGuideOutput
 from incidentflow_mcp.tools.investigations import (
@@ -202,24 +197,130 @@ class K8sConnectionHealthData(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Kubernetes — permissive (owned wrapper, opaque agent items)
+# Kubernetes — strict top level (agent items stay opaque)
+#
+# Resource fields sit at the top level of `data` (audit item 8). `data` is the
+# deprecated v1 nested copy (MCP_K8S_LEGACY_NESTED_DATA) and also keeps inner keys
+# that clash with an outer one (e.g. the pod `status` object of k8s_inspect_pod).
+# Unknown upstream keys are moved into `extensions` by the contract wrapper.
 # ---------------------------------------------------------------------------
-class K8sListData(BaseModel):
-    """Wrapper for k8s list_pods/list_deployments/list_services/list_events."""
-
-    model_config = _PERMISSIVE
+class _K8sCommandBase(BaseModel):
+    model_config = _STRICT
     status: str | None = None
-    summary: str | None = None
-    data: dict[str, Any] | None = None
     error: dict[str, Any] | str | None = None
+    command_id: str | None = None
+    summary: str | None = None
+    truncated: bool | None = None
+    connection: ClusterConnection | None = None
     warnings: list[str] = Field(default_factory=list)
+    data: dict[str, Any] | None = None
+    extensions: dict[str, Any] | None = None
+
+
+class _K8sCollection(_K8sCommandBase):
+    count: int | None = None
+    total: int | None = None
+    cache_result: str | None = None
+
+
+class K8sNamespacesData(_K8sCommandBase):
+    """`k8s_list_namespaces`."""
+
+    namespaces: list[Any] = Field(default_factory=list)
+    complete: bool | None = None
+
+
+class K8sPodsData(_K8sCollection):
+    """`k8s_list_pods` (both the list and the only_unhealthy report)."""
+
+    pods: list[Any] | None = None
+    unhealthy_pods: list[Any] | None = None
+    completed_jobs: list[Any] | None = None
+    completed_count: int | None = None
+    findings: list[Any] = Field(default_factory=list)
+    recommendations: list[Any] = Field(default_factory=list)
+    memory_context: dict[str, Any] | None = None
+
+
+class K8sEventsData(_K8sCollection):
+    """`k8s_list_events`."""
+
+    events: list[Any] = Field(default_factory=list)
+    warning_count: int | None = None
+
+
+class K8sDeploymentsData(_K8sCollection):
+    """`k8s_list_deployments`."""
+
+    deployments: list[Any] = Field(default_factory=list)
+
+
+class K8sServicesData(_K8sCollection):
+    """`k8s_list_services`."""
+
+    services: list[Any] = Field(default_factory=list)
+
+
+class K8sPodLogsData(_K8sCommandBase):
+    """`k8s_get_pod_logs` — raw `logs` (compact=false) or filtered `lines`."""
+
+    logs: str | None = None
+    lines: list[str] | None = None
+    highlighted: list[str] | None = None
+    line_count: int | None = None
+    returned_line_count: int | None = None
+    skipped_debug_lines: int | None = None
+    compact: bool | None = None
+
+
+class _K8sDiagnosisBase(_K8sCommandBase):
+    health: str | None = None
+    severity: str | None = None
+    findings: list[Any] = Field(default_factory=list)
+    observations: list[Any] | None = None
+    recommendations: list[Any] = Field(default_factory=list)
+    next_actions: list[Any] | None = None
+    memory_context: dict[str, Any] | None = None
+
+
+class K8sInspectPodData(_K8sDiagnosisBase):
+    """`k8s_inspect_pod` — detail=status | describe | debug."""
+
+    pod: dict[str, Any] | None = None
+    containers: list[Any] | None = None
+    events: list[Any] | None = None
+    diagnosis: dict[str, Any] | None = None
+    evidence: dict[str, Any] | None = None
+    resources: dict[str, Any] | None = None
+    probes: list[Any] | None = None
+    description: dict[str, Any] | None = None
+
+
+class K8sWorkloadData(_K8sDiagnosisBase):
+    """`k8s_workload` — detail=rollout (agent `rollout`) | analyze."""
+
+    namespace: str | None = None
+    workload: str | None = None
+    rollout: dict[str, Any] | None = None
+    rollout_status: dict[str, Any] | None = None
+    pods: list[Any] | None = None
+    pods_total: int | None = None
+    selected_pod: str | None = None
+    log_analysis: dict[str, Any] | None = None
+    raw_logs: Any | None = None
+    hint: str | None = None
+    tail_lines: int | None = None
 
 
 class K8sOverviewData(BaseModel):
-    """cluster_overview / namespace_overview — owned scalars, opaque event lists."""
+    """`k8s_overview` — cluster or namespace overview, or the agent failure it hit."""
 
-    model_config = _PERMISSIVE
+    model_config = _STRICT
     status: str | None = None
+    error: dict[str, Any] | str | None = None
+    command_id: str | None = None
+    data: dict[str, Any] | None = None
+    agent_online: bool | None = None
     cluster_health: str | None = None
     cluster_id: str | None = None
     cluster_name: str | None = None
@@ -228,33 +329,26 @@ class K8sOverviewData(BaseModel):
     summary: str | None = None
     findings: list[Any] = Field(default_factory=list)
     recommendations: list[Any] = Field(default_factory=list)
-
-
-class K8sAnalysisData(BaseModel):
-    """show_unhealthy_pods / analyze_workload / describe_pod / debug_pod / get_pod."""
-
-    model_config = _PERMISSIVE
-    status: str | None = None
-    summary: str | None = None
-    health: str | None = None
-    severity: str | None = None
-    findings: list[Any] = Field(default_factory=list)
-    recommendations: list[Any] = Field(default_factory=list)
-    data: dict[str, Any] | None = None
-    memory_context: dict[str, Any] | None = None
-
-
-class K8sPassthroughData(BaseModel):
-    """list_namespaces / get_rollout_status — opaque agent payload."""
-
-    model_config = _PERMISSIVE
-    status: str | None = None
-    data: dict[str, Any] | None = None
-    error: dict[str, Any] | str | None = None
+    namespaces: int | None = None
+    pods_total: int | None = None
+    pods_running: int | None = None
+    pods_unhealthy: int | None = None
+    deployments: int | None = None
+    services: int | None = None
+    recent_warning_events: int | None = None
+    top_restarts: list[Any] = Field(default_factory=list)
+    unhealthy_pods: list[Any] = Field(default_factory=list)
+    completed_jobs: list[Any] = Field(default_factory=list)
+    warning_events: list[Any] = Field(default_factory=list)
+    warning_event_summary: Any | None = None
+    meta: dict[str, Any] | None = None
+    connection: ClusterConnection | None = None
+    warnings: list[str] = Field(default_factory=list)
+    extensions: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
-# Argo CD (all passthrough via ArgoCDOutput) + connection-health normalization
+# Argo CD — strict top level over the platform-api read envelope
 # ---------------------------------------------------------------------------
 class ArgoCDCheck(BaseModel):
     model_config = _STRICT
@@ -263,59 +357,188 @@ class ArgoCDCheck(BaseModel):
     message: str
 
 
-class ArgoCDConnectionHealthData(ArgoCDOutput):
-    """`argocd_connection_health` — owned `healthy` + typed `checks`, upstream tolerant."""
+class _ArgoCDBase(BaseModel):
+    """Envelope every platform-api Argo CD read shares (strict top level)."""
 
-    model_config = _PERMISSIVE
+    model_config = _STRICT
+    ok: bool | None = None
+    status: str | None = None
+    source: dict[str, Any]
+    truncated: bool = False
+    warnings: list[str] = Field(default_factory=list)
+    error: dict[str, Any] | None = None
+    response_mode: str | None = None
+    extensions: dict[str, Any] | None = None
+
+
+class ArgoCDConnectionHealthData(_ArgoCDBase):
+    """`argocd_connection_health` — owned `healthy` + typed `checks`."""
+
     healthy: bool
     message: str | None = None
     checks: list[ArgoCDCheck] = Field(default_factory=list)
+    application_count: int | None = None
+    argocd_version: str | None = None
+
+
+class ArgoCDListApplicationsData(_ArgoCDBase):
+    """`argocd_list_applications`."""
+
+    applications: list[dict[str, Any]] = Field(default_factory=list)
+    returned: int | None = None
+    total: int | None = None
+    limit: int | None = None
+
+
+class ArgoCDGetApplicationData(_ArgoCDBase):
+    """`argocd_get_application` (+ optional sync_history / last_operation sections)."""
+
+    application: dict[str, Any] | None = None
+    resources: list[Any] | None = None
+    returned: int | None = None
+    total: int | None = None
+    sync_history: dict[str, Any] | None = None
+    last_operation: dict[str, Any] | None = None
+
+
+class ArgoCDApplicationResourcesData(_ArgoCDBase):
+    """`argocd_get_application_resources`."""
+
+    application_name: str | None = None
+    resources: list[Any] = Field(default_factory=list)
+    returned: int | None = None
+    total: int | None = None
+
+
+class ArgoCDRecentDeploymentsData(_ArgoCDBase):
+    """`argocd_find_recent_deployments`."""
+
+    deployments: list[Any] = Field(default_factory=list)
+    returned: int | None = None
+    total: int | None = None
+    limit: int | None = None
+
+
+class ArgoCDAnalyzeApplicationData(_ArgoCDBase):
+    """`argocd_analyze_application`."""
+
+    application: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+
+
+# ---------------------------------------------------------------------------
+# Grafana — strict top level; series / panels / dashboard JSON stay opaque
+# ---------------------------------------------------------------------------
+class _GrafanaBase(BaseModel):
+    model_config = _STRICT
+    truncated: bool | None = None
+    warnings: list[str] = Field(default_factory=list)
+    extensions: dict[str, Any] | None = None
+
+
+class GrafanaDashboardData(_GrafanaBase):
+    """`grafana_get_dashboard`."""
+
+    uid: str = ""
+    title: str = ""
+    folder: str | None = None
+    dashboard: dict[str, Any] | None = None
+    meta: dict[str, Any] | None = None
+    panel_queries: list[dict[str, Any]] | None = None
+    panel_queries_total: int | None = None
+    panel_queries_returned: int | None = None
+
+
+class GrafanaMetricsQueryData(_GrafanaBase):
+    """`grafana_metrics_query` — instant or range result."""
+
+    datasource_uid: str = ""
+    query: str = ""
+    result_type: str = ""
+    series: list[dict[str, Any]] = Field(default_factory=list)
+    warning: str | None = None
+    series_returned: int | None = None
+    series_total: int | None = None
+    series_with_samples: int | None = None
+    empty_series: dict[str, Any] | None = None
+    no_data: bool | None = None
+
+
+class GrafanaAnalyzeData(_GrafanaBase):
+    """`analyze_dashboard_health`."""
+
+    dashboard_uid: str
+    dashboard_title: str = ""
+    time_range: str = ""
+    panels: list[dict[str, Any]] = Field(default_factory=list)
+    summary_hints: list[str] = Field(default_factory=list)
+    analysis_window: dict[str, Any] | None = None
+    panels_returned: int | None = None
+    panels_total: int | None = None
+
+
+class GrafanaPanelViewData(_GrafanaBase):
+    """`grafana_get_panel_view` — the GrafanaPanelView contract owned by platform-api."""
+
+    version: Literal["1"] = "1"
+    panel: dict[str, Any]
+    dashboard: dict[str, Any]
+    source: dict[str, Any]
+    visualization: dict[str, Any]
+    timeRange: dict[str, Any]
+    variables: dict[str, str | list[str]] = Field(default_factory=dict)
+    series: list[dict[str, Any]] = Field(default_factory=list)
+    data: list[dict[str, Any]] = Field(default_factory=list)
+    annotations: list[dict[str, Any]] = Field(default_factory=list)
+    links: dict[str, str]
+    query: dict[str, Any] | None = None
+    series_returned: int | None = None
+    series_total: int | None = None
+    samples_returned: int | None = None
+    samples_total: int | None = None
 
 
 # ---------------------------------------------------------------------------
 # Knowledge
 # ---------------------------------------------------------------------------
-class KnowledgeResult(BaseModel):
-    model_config = _PERMISSIVE
-    id: str | None = None
-    type: str | None = None
-    title: str | None = None
-    score: float | None = None
+class _KnowledgeSearchBase(BaseModel):
+    """Normalized search response (review #9): strict top level, opaque results.
 
-
-class PublicKnowledgeSearchData(BaseModel):
-    """Normalized public search response (review #9).
-
-    Permissive until the platform-api search payload is pinned: the handler adapter
-    always surfaces the normalized fields, while upstream extras are tolerated so a
-    live response never fails validation.
+    ``results`` is the single canonical list. ``publicResults`` /
+    ``workspaceResults`` are returned only in response_mode=full for older
+    clients and named in ``deprecated_fields``. Each workspace result carries the
+    knowledge id contract in ``metadata`` (document_id, knowledge_id, ui_id,
+    entry_id, point_id).
     """
 
-    model_config = _PERMISSIVE
+    model_config = _STRICT
     query: str | None = None
+    results: list[dict[str, Any]] = Field(default_factory=list)
+    total: int | None = Field(default=None, ge=0)
+    next_cursor: str | None = None
+    publicResults: list[dict[str, Any]] | None = None
+    workspaceResults: list[dict[str, Any]] | None = None
+    deprecated_fields: list[str] | None = None
+    extensions: dict[str, Any] | None = None
+
+
+class PublicKnowledgeSearchData(_KnowledgeSearchBase):
     scope: Literal["public"] | None = None
-    results: list[KnowledgeResult] = Field(default_factory=list)
-    total: int | None = Field(default=None, ge=0)
-    next_cursor: str | None = None
 
 
-class PrivateKnowledgeSearchData(BaseModel):
-    model_config = _PERMISSIVE
-    query: str | None = None
+class PrivateKnowledgeSearchData(_KnowledgeSearchBase):
     scope: Literal["workspace"] | None = None
-    results: list[KnowledgeResult] = Field(default_factory=list)
-    total: int | None = Field(default=None, ge=0)
-    next_cursor: str | None = None
 
 
 class KnowledgeGetData(BaseModel):
-    """`knowledge_get` — platform passthrough, known fields declared."""
+    """`knowledge_get` — found / not_found / ambiguous (``matches``)."""
 
-    model_config = _PERMISSIVE
+    model_config = _STRICT
     found: bool | None = None
-    id: str | None = None
-    type: str | None = None
-    title: str | None = None
+    status: Literal["found", "not_found", "ambiguous"] | None = None
+    result: dict[str, Any] | None = None
+    matches: list[dict[str, Any]] = Field(default_factory=list)
+    extensions: dict[str, Any] | None = None
 
 
 class KnowledgeUpsertData(BaseModel):
@@ -329,6 +552,13 @@ class KnowledgeUpsertData(BaseModel):
     operation: str | None = None
     created: bool | None = None
     updated: bool | None = None
+    # Knowledge id contract (same keys as knowledge_get / search result metadata):
+    # document_id is canonical; id and knowledge_id are v1 aliases of it;
+    # entry_id is a v1 alias of ui_id (the web UI entry UUID).
+    document_id: str | None = None
+    knowledge_id: str | None = None
+    ui_id: str | None = None
+    entry_id: str | None = None
     point_id: str | None = None
     text_hash: str | None = None
     dry_run: bool | None = None
@@ -377,14 +607,33 @@ class AuthStatusData(BaseModel):
 
 
 class CapabilitiesData(BaseModel):
-    model_config = _PERMISSIVE
+    """`incidentflow_capabilities` — owned inventory (compact or full)."""
+
+    model_config = _STRICT
     name: str | None = None
+    source: str | None = None
+    contract_coverage: dict[str, Any] | None = None
+    summary: str | None = None
     total: int | None = None
-    categories: list[Any] = Field(default_factory=list)
+    read_only: int | None = None
+    write_memory_only: int | None = None
+    incidentflow_write: int | None = None
+    response_mode: Literal["compact", "full"] | None = None
+    category_filter: str | None = None
+    categories: list[dict[str, Any]] = Field(default_factory=list)
+    schema_ids: dict[str, str] | None = None
+    notes: list[str] = Field(default_factory=list)
+    checked_at: datetime | None = None
 
 
 class IntegrationsStatusData(BaseModel):
-    model_config = _PERMISSIVE
+    """`incidentflow_integrations_status` — one entry per integration type."""
+
+    model_config = _STRICT
+    kubernetes: dict[str, Any] | None = None
+    grafana: dict[str, Any] | None = None
+    slack: dict[str, Any] | None = None
+    argocd: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -412,11 +661,15 @@ _CHECK_STATUS = {
     "enum": ["success", "partial_success", "failed", "unknown"],
 }
 
+_ANY_JSON = {"type": ["object", "array", "string", "number", "boolean", "null"]}
+
+# Strict variants (audit: strict coverage). Each branch lists every key the
+# handler can emit; the branches are mutually exclusive by their required keys.
 EXTERNAL_STATUS_CHECK_SCHEMA: dict[str, Any] = {
     "oneOf": [
         {  # async ack / in-flight poll
             "type": "object",
-            "additionalProperties": True,
+            "additionalProperties": False,
             "required": ["mode", "job_id", "job_status"],
             "properties": {
                 "mode": {"const": "async"},
@@ -428,7 +681,7 @@ EXTERNAL_STATUS_CHECK_SCHEMA: dict[str, Any] = {
         },
         {  # completed compact result
             "type": "object",
-            "additionalProperties": True,
+            "additionalProperties": False,
             "required": ["mode", "check_status", "providers"],
             "properties": {
                 "mode": {"const": "completed"},
@@ -436,17 +689,23 @@ EXTERNAL_STATUS_CHECK_SCHEMA: dict[str, Any] = {
                 "checked_at": {"anyOf": [_ISO, {"type": "null"}]},
                 "providers": {"type": "array"},
                 "errors": {"type": "array"},
+                "persistence": _ANY_JSON,
+                "provenance": _ANY_JSON,
             },
         },
-        {  # completed full job envelope
+        {  # completed full job envelope, failed job, or operation mismatch
             "type": "object",
-            "additionalProperties": True,
-            "required": ["mode", "job_id", "job_status"],
+            "additionalProperties": False,
+            "required": ["mode", "job_status"],
             "properties": {
                 "mode": {"const": "completed"},
                 "job_id": {"type": "string"},
                 "job_status": _JOB_STATUS,
-                "result": {"type": ["object", "null"]},
+                "result": _ANY_JSON,
+                "error": _ANY_JSON,
+                "artifact_refs": {"type": "array", "items": {"type": "string"}},
+                "usage": {"type": ["object", "null"]},
+                "updated_at": {"type": ["string", "null"]},
                 "response_mode": {"type": ["string", "null"]},
             },
         },
@@ -516,28 +775,28 @@ TOOL_OUTPUT_MODELS: dict[str, type[BaseModel] | dict[str, Any]] = {
     # kubernetes
     "k8s_connection_health": K8sConnectionHealthData,
     "k8s_overview": K8sOverviewData,
-    "k8s_workload": K8sAnalysisData,
-    "k8s_inspect_pod": K8sAnalysisData,
-    "k8s_list_pods": K8sListData,
-    "k8s_list_deployments": K8sListData,
-    "k8s_list_services": K8sListData,
-    "k8s_list_events": K8sListData,
-    "k8s_get_pod_logs": K8sListData,
-    "k8s_list_namespaces": K8sPassthroughData,
+    "k8s_workload": K8sWorkloadData,
+    "k8s_inspect_pod": K8sInspectPodData,
+    "k8s_list_pods": K8sPodsData,
+    "k8s_list_deployments": K8sDeploymentsData,
+    "k8s_list_services": K8sServicesData,
+    "k8s_list_events": K8sEventsData,
+    "k8s_get_pod_logs": K8sPodLogsData,
+    "k8s_list_namespaces": K8sNamespacesData,
     # argocd
     "argocd_connection_health": ArgoCDConnectionHealthData,
-    "argocd_list_applications": ArgoCDOutput,
-    "argocd_get_application": ArgoCDOutput,
-    "argocd_get_application_resources": ArgoCDOutput,
-    "argocd_find_recent_deployments": ArgoCDOutput,
-    "argocd_analyze_application": ArgoCDOutput,
+    "argocd_list_applications": ArgoCDListApplicationsData,
+    "argocd_get_application": ArgoCDGetApplicationData,
+    "argocd_get_application_resources": ArgoCDApplicationResourcesData,
+    "argocd_find_recent_deployments": ArgoCDRecentDeploymentsData,
+    "argocd_analyze_application": ArgoCDAnalyzeApplicationData,
     # grafana
     "grafana_connection_health": GrafanaConnectionHealthOutput,
     "grafana_list_dashboards": ListDashboardsOutput,
-    "grafana_get_dashboard": DashboardDetailOutput,
-    "grafana_metrics_query": QueryOutput,
-    "analyze_dashboard_health": AnalyzeOutput,
-    "grafana_get_panel_view": PanelViewOutput,
+    "grafana_get_dashboard": GrafanaDashboardData,
+    "grafana_metrics_query": GrafanaMetricsQueryData,
+    "analyze_dashboard_health": GrafanaAnalyzeData,
+    "grafana_get_panel_view": GrafanaPanelViewData,
     # slack / incident
     "slack_alerts_list": SlackAlertsOutput,
     "slack_alert_thread": SlackAlertThreadData,

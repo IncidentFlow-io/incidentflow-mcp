@@ -103,3 +103,15 @@ mcp_tool_cancellations_total = _counter(
     "mcp_tool_cancellations_total",
     "MCP tool executions cancelled before completion (client disconnect or shutdown).",
 )
+mcp_tool_queued_executions = _gauge(
+    "mcp_tool_queued_executions",
+    "MCP tool invocations currently waiting for a concurrency slot (this process).",
+)
+mcp_tool_queued_total = _counter(
+    "mcp_tool_queued_total",
+    "MCP tool invocations that had to wait for a concurrency slot.",
+)
+mcp_tool_queue_wait_seconds_total = _counter(
+    "mcp_tool_queue_wait_seconds_total",
+    "Total seconds MCP tool invocations spent waiting for a concurrency slot.",
+)

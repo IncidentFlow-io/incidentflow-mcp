@@ -17,9 +17,11 @@ cancel scope with the deadline, and releases the slot exactly once in
 
 Policy
 ------
-* Concurrency: immediate rejection (``RATE_LIMITED``, ``reason=concurrency_limit``)
-  when the slot limit is reached. There is no waiting queue, so there is no
-  unbounded queue and no queue timeout.
+* Concurrency: a call that finds every slot taken waits in a short, bounded
+  queue (``queue_timeout_seconds``, at most half of the tool deadline) and polls
+  for a free slot. Only when that wait expires is it rejected (``RATE_LIMITED``,
+  ``reason=concurrency_limit``). Clients such as ChatGPT fire several tool calls
+  at once; the queue absorbs those bursts instead of failing the third call.
 * Scope: per tool name and per rate-limit bucket (principal, workspace or IP,
   see ``BucketKeyResolver``), so one workspace cannot starve another.
 * Distribution: slots are counted in Redis (shared by all replicas) with a TTL
@@ -47,6 +49,9 @@ from incidentflow_mcp.rate_limit.metrics import (
     mcp_tool_active_executions,
     mcp_tool_cancellations_total,
     mcp_tool_concurrency_rejections_total,
+    mcp_tool_queue_wait_seconds_total,
+    mcp_tool_queued_executions,
+    mcp_tool_queued_total,
     mcp_tool_timeouts_total,
 )
 from incidentflow_mcp.tools.contracts import ErrorCode
@@ -67,6 +72,7 @@ class ToolExecutionBudget:
     policy_name: str
     acquire: Callable[[], Awaitable[bool]]
     release: Callable[[], Awaitable[None]]
+    queue_timeout_seconds: float = 0.0
     deadline: float = field(default=0.0)
     consumed: bool = False
     finished: bool = False
@@ -131,6 +137,35 @@ def timeout_error_fields(timeout_seconds: int) -> dict[str, Any]:
     }
 
 
+QUEUE_POLL_INTERVAL_SECONDS = 0.05
+QUEUE_POLL_MAX_INTERVAL_SECONDS = 0.25
+
+
+async def _acquire_with_queue(budget: ToolExecutionBudget) -> tuple[bool, float]:
+    """Take a slot, waiting up to the queue timeout. Returns (acquired, waited_seconds)."""
+
+    started = time.monotonic()
+    if await budget.acquire():
+        return True, 0.0
+    max_wait = min(budget.queue_timeout_seconds, budget.remaining_seconds() / 2)
+    if max_wait <= 0:
+        return False, 0.0
+    give_up_at = started + max_wait
+    interval = QUEUE_POLL_INTERVAL_SECONDS
+    mcp_tool_queued_executions.inc()
+    try:
+        while True:
+            now = time.monotonic()
+            if now >= give_up_at or budget.client_disconnected:
+                return False, now - started
+            await anyio.sleep(min(interval, give_up_at - now))
+            if await budget.acquire():
+                return True, time.monotonic() - started
+            interval = min(interval * 1.5, QUEUE_POLL_MAX_INTERVAL_SECONDS)
+    finally:
+        mcp_tool_queued_executions.dec()
+
+
 def _concurrency_error_fields(limit: int) -> dict[str, Any]:
     return {
         "code": ErrorCode.RATE_LIMITED,
@@ -175,7 +210,11 @@ async def run_within_budget[T](tool_name: str, run: Callable[[], Awaitable[T]]) 
         return await run()
     budget.consumed = True
 
-    if not await budget.acquire():
+    acquired, waited = await _acquire_with_queue(budget)
+    if waited:
+        mcp_tool_queued_total.inc()
+        mcp_tool_queue_wait_seconds_total.inc(waited)
+    if not acquired:
         budget.finished = True
         mcp_tool_concurrency_rejections_total.inc()
         record_tool_rejection(
@@ -185,10 +224,11 @@ async def run_within_budget[T](tool_name: str, run: Callable[[], Awaitable[T]]) 
             retryable=True,
         )
         logger.warning(
-            "tool_concurrency_rejection policy=%s tool=%s limit=%d",
+            "tool_concurrency_rejection policy=%s tool=%s limit=%d queued_ms=%d",
             budget.policy_name,
             tool_name,
             budget.concurrency_limit,
+            round(waited * 1000),
         )
         raise ToolBudgetExceeded(_concurrency_error_fields(budget.concurrency_limit))
 

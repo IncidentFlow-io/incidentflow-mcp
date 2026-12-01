@@ -299,3 +299,48 @@ def test_export_writes_common_and_per_tool_schemas(tmp_path: Path) -> None:
     assert (tmp_path / "incidentflow.common.envelope.schema.json").exists()
     assert (tmp_path / "incidentflow.incidentflow-status.response.schema.json").exists()
     assert (tmp_path / "incidentflow.external-status-check.response.schema.json").exists()
+
+
+def test_kubernetes_resource_fields_are_lifted_out_of_nested_data() -> None:
+    """Audit item 8: k8s_list_namespaces returned data.data.namespaces."""
+    from incidentflow_mcp.mcp.compatibility.fastmcp_contracts import flatten_kubernetes_data
+
+    agent_result = {
+        "command_id": "agc_1",
+        "status": "succeeded",
+        "data": {"namespaces": [{"name": "redis"}], "status": "inner", "truncated": False},
+        "error": None,
+    }
+
+    flat = flatten_kubernetes_data(agent_result, keep_legacy=False)
+    assert flat == {
+        "command_id": "agc_1",
+        "status": "succeeded",  # outer (agent command) status wins
+        "error": None,
+        "namespaces": [{"name": "redis"}],
+        "truncated": False,
+        "data": {"status": "inner"},  # a clashing inner value is kept, not lost
+    }
+
+    compat = flatten_kubernetes_data(agent_result, keep_legacy=True)
+    assert compat["namespaces"] == [{"name": "redis"}]
+    assert compat["data"] == agent_result["data"]  # deprecated v1 alias
+    assert flatten_kubernetes_data({"status": "x"}, keep_legacy=True) == {"status": "x"}
+
+
+def test_unknown_upstream_fields_are_quarantined_not_rejected() -> None:
+    """Strict schemas must not turn an upstream addition into a failed call."""
+    from incidentflow_mcp.mcp.compatibility.fastmcp_contracts import quarantine_unknown_fields
+
+    payload = {"namespaces": [], "status": "succeeded", "agent_build": "x"}
+    cleaned = quarantine_unknown_fields("k8s_list_namespaces", payload)
+
+    assert cleaned == {
+        "namespaces": [],
+        "status": "succeeded",
+        "extensions": {"agent_build": "x"},
+    }
+    envelope = success_envelope(cleaned, tool_name="k8s_list_namespaces")
+    jsonschema.Draft202012Validator(build_output_schema("k8s_list_namespaces")).validate(envelope)
+    # Tools without an `extensions` field are left untouched.
+    assert quarantine_unknown_fields("logs_query", {"x": 1}) == {"x": 1}

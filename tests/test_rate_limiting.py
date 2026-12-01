@@ -247,6 +247,7 @@ class TestToolGuardUnit:
             redis_url="redis://test-only",
             platform_api_base_url=None,
             tool_concurrency_authenticated=1,
+            tool_concurrency_queue_timeout_seconds=0,  # immediate rejection
             tool_limit_authenticated_per_min=100,
             expensive_tools="",
         )

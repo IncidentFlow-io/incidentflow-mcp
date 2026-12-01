@@ -8,6 +8,7 @@ from typing import Annotated, Any, Literal
 import httpx
 from pydantic import Field
 
+from incidentflow_mcp.integrations import IntegrationStatusService
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
 from incidentflow_mcp.mcp.errors import structured_guard_error, structured_tool_exception
 from incidentflow_mcp.platform_api.argocd_client import PlatformArgoCDClient
@@ -45,6 +46,16 @@ def register_argocd_tools(
         resolved_workspace_id = resolve_workspace_id(current_token_workspace_id())
         return PlatformArgoCDClient(ctx.settings, workspace_id=resolved_workspace_id)
 
+    def _refresh_cached_status() -> None:
+        # platform-api stores the live application count on a successful list or
+        # health call; drop our short status cache so the next status read sees it.
+        try:
+            IntegrationStatusService.invalidate_workspace(
+                resolve_workspace_id(current_token_workspace_id())
+            )
+        except Exception:  # best effort; the read already succeeded
+            return
+
     @ctx.mcp.tool(**ctx.metadata("argocd_connection_health"))
     async def argocd_connection_health(integration_id: str | None = None) -> dict[str, Any]:
         guard = await ctx.resolve_tool_guard("argocd_connection_health")
@@ -60,6 +71,8 @@ def register_argocd_tools(
         # Normalized integration-state boolean (req #9): derive from the upstream
         # health payload without introducing a second `ok`/`status` field.
         payload["healthy"] = _argocd_health_is_healthy(payload)
+        if payload["healthy"]:
+            _refresh_cached_status()
         return payload
 
     @ctx.mcp.tool(**ctx.metadata("argocd_list_applications"))
@@ -90,7 +103,10 @@ def register_argocd_tools(
             )
         except httpx.HTTPStatusError as exc:
             return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
-        return result.model_dump(mode="json")
+        payload = result.model_dump(mode="json")
+        if payload.get("ok") is not False:
+            _refresh_cached_status()
+        return payload
 
     @ctx.mcp.tool(**ctx.metadata("argocd_get_application"))
     async def argocd_get_application(

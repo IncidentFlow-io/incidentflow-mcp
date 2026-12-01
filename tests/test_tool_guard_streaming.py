@@ -188,6 +188,7 @@ def test_end_to_end_concurrent_calls_respect_the_slot_limit(
         redis_url="redis://test-only",
         tool_timeout_seconds=10,
         tool_concurrency_authenticated=2,
+        tool_concurrency_queue_timeout_seconds=0,
         tool_limit_authenticated_per_min=100,
         expensive_tools="",
     )

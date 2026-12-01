@@ -369,3 +369,62 @@ async def test_kubernetes_verify_with_cluster_names_it_in_agent_status_step(
     agent_step = next(step for step in result.steps if "k8s_connection_health" in step.instruction)
     assert "cluster 'production-eu1'" in agent_step.instruction
     assert "<cluster-id>" not in agent_step.instruction
+
+
+@pytest.mark.asyncio
+async def test_kubernetes_install_offers_explicit_cli_or_helm_choice() -> None:
+    """Audit item 11: install must offer the CLI or Helm, not silently pick Helm."""
+    guide = await integration_guide(
+        object(),  # type: ignore[arg-type]
+        integration="kubernetes",
+        goal="install",
+        context={"cluster_identifier": "production-eu1"},
+    )
+
+    assert guide.status == "needs_input"
+    assert guide.method is None
+    assert guide.missing_inputs == ["method"]
+    assert guide.next_action is not None and guide.next_action["type"] == "choose_method"
+    assert [option.method for option in guide.method_options] == ["cli", "helm"]
+    assert guide.steps == []
+
+
+@pytest.mark.asyncio
+async def test_kubernetes_cli_install_uses_cluster_install_with_dry_run_first() -> None:
+    guide = await integration_guide(
+        object(),  # type: ignore[arg-type]
+        integration="kubernetes",
+        goal="install",
+        method="cli",
+        context={"cluster_identifier": "production-eu1", "namespaces": "default,payments"},
+    )
+
+    assert guide.status == "success"
+    assert guide.method == "cli"
+    assert guide.method_options == []
+    by_id = {step.id: step for step in guide.steps}
+    assert by_id["install_cli"].command is not None
+    plan = by_id["review_install_plan"].command
+    install = by_id["install_with_cli"].command
+    assert plan is not None and install is not None
+    assert plan.args[-1] == "--dry-run"
+    assert install.args == [
+        "cluster",
+        "install",
+        "--name",
+        "production-eu1",
+        "--namespaces",
+        "default,payments",
+    ]
+    assert all(not step.sensitive_inputs for step in guide.steps)  # CLI handles the token
+
+
+@pytest.mark.asyncio
+async def test_guide_me_keeps_the_method_the_user_named() -> None:
+    from incidentflow_mcp.tools.integration_guide import guide_me
+
+    helm = await guide_me(object(), question="install the k8s agent with helm")  # type: ignore[arg-type]
+    choose = await guide_me(object(), question="how do I connect my cluster?")  # type: ignore[arg-type]
+
+    assert helm.method == "helm"
+    assert choose.method is None and choose.method_options

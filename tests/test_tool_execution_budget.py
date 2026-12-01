@@ -74,9 +74,10 @@ def _request() -> Request:
     return Request(scope, receive)
 
 
-def _guard(store, *, timeout_seconds: int = 30, concurrency: int = 1):
+def _guard(store, *, timeout_seconds: int = 30, concurrency: int = 1, queue: float = 0.0):
     settings = Settings(
         _env_file=None,
+        tool_concurrency_queue_timeout_seconds=queue,
         redis_url="redis://test-only",
         platform_api_base_url=None,
         tool_concurrency_authenticated=concurrency,
@@ -493,3 +494,69 @@ async def test_agent_command_timeout_is_capped_by_the_tool_budget(monkeypatch) -
 
     assert sent["timeout_seconds"] <= 4
     assert sent["http_timeout"] <= 4.01
+
+
+async def test_burst_waits_in_the_bounded_queue_instead_of_failing(rate_limit_store) -> None:
+    """ChatGPT-style burst: 6 parallel calls, limit 2, 0.2 s tools -> all succeed."""
+    guard, resolver = _guard(rate_limit_store, concurrency=2, queue=2.0)
+    running = 0
+    peak = 0
+
+    async def slow_tool() -> dict[str, bool]:
+        nonlocal running, peak
+        running += 1
+        peak = max(peak, running)
+        try:
+            await asyncio.sleep(0.2)
+        finally:
+            running -= 1
+        return {"ok": True}
+
+    async def one(i: int) -> dict[str, Any]:
+        response = await _guarded_call(
+            guard, resolver, _identity(), _tool_endpoint(slow_tool), request_id=i
+        )
+        return await _drain(response)
+
+    results = await asyncio.gather(*(one(i) for i in range(6)))
+    assert all(r["result"] == {"ok": True} for r in results)
+    assert peak <= 2
+    assert rate_limit_store._concurrency == {}
+
+
+async def test_queue_wait_is_bounded_and_then_rejects(rate_limit_store) -> None:
+    guard, resolver = _guard(rate_limit_store, concurrency=1, queue=0.3)
+    release = asyncio.Event()
+
+    async def blocking_tool() -> dict[str, bool]:
+        await release.wait()
+        return {"ok": True}
+
+    busy = await _guarded_call(guard, resolver, _identity(), _tool_endpoint(blocking_tool))
+    pending = asyncio.create_task(_drain(busy))
+    await asyncio.sleep(0.05)
+
+    started = time.monotonic()
+    queued = await _guarded_call(guard, resolver, _identity(), _tool_endpoint(blocking_tool), 2)
+    rejected = await _drain(queued)
+    waited = time.monotonic() - started
+
+    assert rejected["result"]["error"]["details"]["reason"] == "concurrency_limit"
+    assert 0.25 <= waited < 1.0
+    release.set()
+    assert (await pending)["result"] == {"ok": True}
+    assert rate_limit_store._concurrency == {}
+
+
+async def test_queue_wait_never_exceeds_half_the_tool_deadline() -> None:
+    state: dict[str, int] = {"active": 1}
+    budget = _counting_budget(timeout_seconds=1, limit=1, state=state)
+    budget.queue_timeout_seconds = 30
+
+    async def tool() -> str:
+        return "never"
+
+    started = time.monotonic()
+    with pytest.raises(ToolBudgetExceeded):
+        await _run_in_tool_task(budget, tool)
+    assert time.monotonic() - started < 0.8

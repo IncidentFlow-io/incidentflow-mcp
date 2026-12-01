@@ -14,36 +14,10 @@ from incidentflow_mcp.tools.registry import get_tool_specs
 
 _CONSTRAINT_KEYS = ("enum", "minimum", "maximum", "minLength", "maxLength")
 
-# Known, reviewed drift. Each entry is (tool, property, constraint). Remove an
-# entry when its handler signature publishes the constraint. Values here are
-# normalized case-insensitively or by alias in code, or are domain enums that
-# still need alignment with platform-api, so they are not tightened yet.
-KNOWN_DRIFT = {
-    ("incidentflow_capabilities", "response_mode", "enum"),
-    ("integration_guide", "problem", "maxLength"),
-    ("public_knowledge_search", "document_type", "enum"),
-    ("public_knowledge_search", "integration", "enum"),
-    ("private_knowledge_search", "document_type", "enum"),
-    ("knowledge_get", "id_type", "enum"),
-    ("knowledge_get", "document_type", "enum"),
-    ("knowledge_get", "response_mode", "enum"),
-    ("incident_summary", "execution_mode", "enum"),
-    ("correlate_alerts", "execution_mode", "enum"),
-    ("external_status_check", "days_back", "minimum"),
-    ("external_status_check", "days_back", "maximum"),
-    ("external_status_check", "execution_mode", "enum"),
-    ("external_status_check", "response_mode", "enum"),
-    ("slack_alerts_list", "limit", "minimum"),
-    ("slack_alerts_list", "limit", "maximum"),
-    ("slack_alerts_list", "thread_mode", "enum"),
-    ("slack_alerts_list", "max_thread_replies", "minimum"),
-    ("slack_alerts_list", "max_thread_replies", "maximum"),
-    ("k8s_get_pod_logs", "level", "enum"),
-    ("k8s_get_pod_logs", "since_minutes", "minimum"),
-    ("grafana_get_panel_view", "panel_id", "minimum"),
-    ("knowledge_upsert", "document_type", "enum"),
-    ("knowledge_upsert", "severity", "enum"),
-}
+# Known, reviewed drift: (tool, property, constraint). Empty since every handler
+# publishes its registry constraints (see incidentflow_mcp.mcp.input_types, which
+# keeps case-insensitive values and documented aliases working).
+KNOWN_DRIFT: set[tuple[str, str, str]] = set()
 
 
 def _resolve(schema: dict[str, Any], defs: dict[str, Any]) -> dict[str, Any]:
@@ -98,3 +72,18 @@ async def test_kubernetes_timeout_is_bounded_in_published_schema() -> None:
         and schema["properties"]["timeout_seconds"].get("maximum") == 60
     ]
     assert len(bounded) == 10
+
+
+def test_published_enums_still_accept_case_and_documented_aliases() -> None:
+    import pytest
+    from pydantic import TypeAdapter, ValidationError
+
+    from incidentflow_mcp.mcp import input_types as t
+
+    assert TypeAdapter(t.ResponseMode).validate_python(" FULL ") == "full"
+    assert TypeAdapter(t.SlackThreadMode).validate_python("Summarize") == "full"
+    assert TypeAdapter(t.IntegrationName).validate_python("k8s") == "kubernetes"
+    assert TypeAdapter(t.KnowledgeSeverity).validate_python("warn") == "warning"
+    assert TypeAdapter(t.ResponseMode).json_schema()["enum"] == ["compact", "full"]
+    with pytest.raises(ValidationError):
+        TypeAdapter(t.ExecutionMode).validate_python("later")

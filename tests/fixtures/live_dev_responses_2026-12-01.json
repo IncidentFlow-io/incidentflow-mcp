@@ -1,0 +1,388 @@
+{
+ "description": "Live DEV (dev-v1.0.80) tool data payloads captured 2026-12-01, trimmed. Shapes before MCP post-processing (k8s nested data).",
+ "responses": {
+  "k8s_list_namespaces": {
+   "command_id": "agc_6d47",
+   "status": "succeeded",
+   "data": {
+    "namespaces": [
+     {
+      "name": "gateway"
+     },
+     {
+      "name": "redis"
+     }
+    ]
+   },
+   "error": null
+  },
+  "k8s_list_pods": {
+   "status": "succeeded",
+   "data": {
+    "pods": [
+     {
+      "name": "redis-master-0",
+      "namespace": "redis",
+      "phase": "Running",
+      "ready": true,
+      "restarts": 0
+     }
+    ],
+    "count": 1,
+    "total": 1,
+    "truncated": false
+   },
+   "error": null
+  },
+  "k8s_list_events": {
+   "status": "succeeded",
+   "summary": "0 events (0 warnings)",
+   "data": {
+    "events": [],
+    "count": 0,
+    "total": 0,
+    "warning_count": 0,
+    "truncated": false
+   },
+   "error": null
+  },
+  "k8s_list_services": {
+   "status": "succeeded",
+   "data": {
+    "services": [
+     {
+      "name": "redis-headless",
+      "type": "ClusterIP"
+     }
+    ],
+    "count": 1,
+    "total": 2,
+    "truncated": true
+   },
+   "error": null
+  },
+  "k8s_list_deployments": {
+   "status": "succeeded",
+   "data": {
+    "deployments": [
+     {
+      "name": "incidentflow-admin-api",
+      "replicas": 1
+     }
+    ],
+    "count": 1,
+    "total": 13,
+    "truncated": true
+   },
+   "error": null
+  },
+  "k8s_get_pod_logs": {
+   "command_id": "agc_5c2a",
+   "status": "succeeded",
+   "data": {
+    "truncated": false,
+    "lines": [
+     "ok"
+    ],
+    "highlighted": [],
+    "line_count": 1,
+    "returned_line_count": 1,
+    "skipped_debug_lines": 0,
+    "compact": true
+   },
+   "error": null,
+   "truncated": false
+  },
+  "k8s_inspect_pod": {
+   "status": "success",
+   "summary": "Pod redis-master-0 is Running",
+   "findings": [
+    "✓ Pod is healthy"
+   ],
+   "observations": [],
+   "recommendations": [],
+   "next_actions": [],
+   "data": {
+    "pod": {
+     "name": "redis-master-0",
+     "namespace": "redis"
+    },
+    "status": {
+     "phase": "Running",
+     "ready": true
+    },
+    "containers": [
+     {
+      "name": "redis",
+      "ready": true
+     }
+    ],
+    "events": [],
+    "diagnosis": {
+     "healthy": true
+    },
+    "observations": [],
+    "next_actions": []
+   }
+  },
+  "k8s_overview": {
+   "namespace": "redis",
+   "namespaces": 1,
+   "pods_total": 1,
+   "pods_running": 1,
+   "pods_unhealthy": 0,
+   "deployments": 0,
+   "services": 2,
+   "recent_warning_events": 0,
+   "top_restarts": [],
+   "unhealthy_pods": [],
+   "completed_jobs": [],
+   "warning_events": [],
+   "warning_event_summary": {
+    "active_warning_events": 0
+   },
+   "checked_at": "2026-12-01T11:24:53.811030+00:00",
+   "meta": {
+    "duration_ms": 5185.82,
+    "cache": {
+     "hits": 0,
+     "misses": 3
+    }
+   },
+   "status": "connected",
+   "cluster_id": "cluster_dbbf"
+  },
+  "k8s_workload": {
+   "command_id": "agc_ec1c",
+   "status": "succeeded",
+   "data": {
+    "rollout": {
+     "deployment": "incidentflow-admin-api",
+     "complete": true
+    }
+   },
+   "error": null
+  },
+  "argocd_connection_health": {
+   "source": {
+    "type": "argocd"
+   },
+   "truncated": false,
+   "warnings": [],
+   "ok": true,
+   "message": "Argo CD connection works",
+   "checks": [
+    {
+     "name": "server_url",
+     "status": "ok",
+     "message": "Server URL is valid"
+    }
+   ],
+   "application_count": 43,
+   "argocd_version": "v3.6.1",
+   "healthy": true
+  },
+  "argocd_list_applications": {
+   "source": {
+    "type": "argocd"
+   },
+   "truncated": true,
+   "warnings": [],
+   "ok": true,
+   "applications": [
+    {
+     "name": "argo-cd"
+    }
+   ],
+   "returned": 1,
+   "total": 43,
+   "limit": 1
+  },
+  "argocd_get_application": {
+   "source": {
+    "type": "argocd"
+   },
+   "truncated": true,
+   "warnings": [
+    "application.history trimmed to 1 entries (history_limit)."
+   ],
+   "ok": true,
+   "application": {
+    "name": "cert-manager",
+    "history_returned": 1
+   }
+  },
+  "argocd_analyze_application": {
+   "source": {
+    "type": "argocd"
+   },
+   "truncated": true,
+   "warnings": [],
+   "ok": true,
+   "application": {
+    "name": "cert-manager"
+   },
+   "summary": {
+    "findings": [
+     "ok"
+    ],
+    "unhealthy_resources": [],
+    "out_of_sync_resources": [],
+    "resource_count": 69
+   }
+  },
+  "argocd_find_recent_deployments": {
+   "source": {
+    "type": "argocd"
+   },
+   "truncated": true,
+   "warnings": [],
+   "ok": true,
+   "deployments": [
+    {
+     "application_name": "incidentflow-io-prod"
+    }
+   ],
+   "returned": 1,
+   "total": 43,
+   "limit": 1
+  },
+  "argocd_get_application_resources": {
+   "source": {
+    "type": "argocd"
+   },
+   "truncated": true,
+   "warnings": [
+    "Resource tree trimmed to 1 resources."
+   ],
+   "ok": true,
+   "application_name": "cert-manager",
+   "resources": [
+    {
+     "kind": "Pod"
+    }
+   ],
+   "returned": 1,
+   "total": 69
+  },
+  "grafana_get_dashboard": {
+   "uid": "incidentflow-mcp-tools",
+   "title": "IncidentFlow MCP Tool Performance",
+   "folder": null,
+   "panel_queries": [
+    {
+     "panel_id": 2,
+     "panel_title": "p95",
+     "ref_id": "A",
+     "datasource_uid": "PBFA",
+     "expr": "up"
+    }
+   ],
+   "meta": {
+    "slug": "incidentflow-mcp-tool-performance"
+   },
+   "dashboard": {
+    "uid": "incidentflow-mcp-tools",
+    "panels": [],
+    "panels_returned": 4,
+    "panels_total": 14
+   },
+   "truncated": true,
+   "warnings": [
+    "Dashboard panels trimmed to 4."
+   ],
+   "panel_queries_total": 11,
+   "panel_queries_returned": 2
+  },
+  "grafana_metrics_query": {
+   "datasource_uid": "PBFA",
+   "query": "up",
+   "result_type": "matrix",
+   "series": [
+    {
+     "metric": {
+      "tool": "a"
+     },
+     "samples": [
+      {
+       "timestamp": 1796123590,
+       "value": 9.75
+      }
+     ]
+    }
+   ],
+   "warning": null,
+   "series_returned": 1,
+   "series_total": 2,
+   "series_with_samples": 1,
+   "empty_series": {
+    "count": 1,
+    "labels": [
+     {
+      "tool": "b"
+     }
+    ],
+    "labels_truncated": false
+   },
+   "warnings": [
+    "1 series had no samples"
+   ]
+  },
+  "knowledge_get": {
+   "found": true,
+   "status": "found",
+   "result": {
+    "sourceScope": "workspace",
+    "title": "MCP Audit Smoke Test",
+    "metadata": {
+     "document_id": "knowledge-x",
+     "knowledge_id": "knowledge-x",
+     "ui_id": "b4b3",
+     "entry_id": "b4b3",
+     "point_id": "e52e"
+    }
+   },
+   "matches": []
+  },
+  "private_knowledge_search": {
+   "query": "MCP audit smoke test",
+   "scope": "workspace",
+   "results": [
+    {
+     "sourceScope": "workspace",
+     "title": "MCP Audit Smoke Test",
+     "score": 1.5,
+     "metadata": {
+      "document_id": "knowledge-x"
+     }
+    }
+   ],
+   "total": 1
+  },
+  "public_knowledge_search": {
+   "query": "install kubernetes agent helm",
+   "scope": "public",
+   "results": [
+    {
+     "sourceScope": "public",
+     "title": "Install the Kubernetes Agent"
+    }
+   ],
+   "total": 1
+  },
+  "external_status_check": {
+   "mode": "completed",
+   "check_status": "success",
+   "checked_at": "2026-12-01T11:25:10.551644Z",
+   "providers": [
+    {
+     "provider": "github",
+     "provider_status": "none"
+    }
+   ],
+   "persistence": {
+    "enabled": false
+   }
+  }
+ }
+}

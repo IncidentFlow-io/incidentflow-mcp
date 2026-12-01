@@ -11,6 +11,17 @@ from pydantic import Field
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
 from incidentflow_mcp.mcp.entitlements import require_workspace_capability
 from incidentflow_mcp.mcp.errors import structured_tool_exception
+from incidentflow_mcp.mcp.input_types import (
+    IntegrationName,
+    KnowledgeIdType,
+    KnowledgeSeverity,
+    ProblemText,
+    PublicDocumentType,
+    ResponseMode,
+    SearchableWorkspaceDocumentType,
+    UpsertDocumentType,
+    WorkspaceDocumentType,
+)
 from incidentflow_mcp.platform_api.entitlements_client import PlatformEntitlementsClient
 from incidentflow_mcp.tools.contracts import ErrorCode
 from incidentflow_mcp.tools.integration_guide import UnsafeIntegrationGuideTemplateError
@@ -30,6 +41,8 @@ TokenWorkspaceResolver = Callable[[], str | None]
 
 # Upstream per-scope lists that duplicate the canonical ``results`` list.
 _LEGACY_RESULT_KEYS = ("publicResults", "workspaceResults")
+# Same objects as ``results`` under the docs-search name; never returned twice.
+_DUPLICATE_RESULT_KEYS = ("matches", "items")
 
 
 def _normalize_search_response(
@@ -58,6 +71,8 @@ def _normalize_search_response(
     normalized["results"] = results if isinstance(results, list) else []
     if not isinstance(normalized.get("total"), int):
         normalized["total"] = len(normalized["results"])
+    for key in _DUPLICATE_RESULT_KEYS:
+        normalized.pop(key, None)
     legacy = [key for key in _LEGACY_RESULT_KEYS if key in normalized]
     if response_mode == "full":
         if legacy:
@@ -94,8 +109,8 @@ def register_knowledge_tools(
     @ctx.mcp.tool(**ctx.metadata("public_knowledge_search"))
     async def public_knowledge_search_tool(
         query: str,
-        document_type: str | None = None,
-        integration: str | None = None,
+        document_type: PublicDocumentType | None = None,
+        integration: IntegrationName | None = None,
         component: str | None = None,
         response_mode: Literal["compact", "full"] = "compact",
         limit: Annotated[int, Field(ge=1, le=20)] = 8,
@@ -125,7 +140,7 @@ def register_knowledge_tools(
         method: str | None = None,
         environment: str | None = None,
         version: str | None = None,
-        problem: str | None = None,
+        problem: ProblemText | None = None,
         context: dict[str, Any] | None = None,
         response_mode: Literal["compact", "full"] = "compact",
     ) -> dict[str, Any]:
@@ -160,7 +175,7 @@ def register_knowledge_tools(
     @ctx.mcp.tool(**ctx.metadata("private_knowledge_search"))
     async def private_knowledge_search_tool(
         query: str,
-        document_type: str | None = None,
+        document_type: SearchableWorkspaceDocumentType | None = None,
         service: str | None = None,
         environment: str | None = None,
         response_mode: Literal["compact", "full"] = "compact",
@@ -196,9 +211,9 @@ def register_knowledge_tools(
     @ctx.mcp.tool(**ctx.metadata("knowledge_get"))
     async def knowledge_get_tool(
         id: str,
-        id_type: str = "auto",
-        document_type: str | None = None,
-        response_mode: str = "full",
+        id_type: KnowledgeIdType = "auto",
+        document_type: WorkspaceDocumentType | None = None,
+        response_mode: ResponseMode = "full",
     ) -> dict[str, Any]:
         denied = await require_workspace_capability(
             entitlements, workspace_id=_workspace(), write=False
@@ -224,14 +239,14 @@ def register_knowledge_tools(
 
     @ctx.mcp.tool(**ctx.metadata("knowledge_upsert"))
     async def knowledge_upsert_tool(
-        document_type: str,
+        document_type: UpsertDocumentType,
         title: str,
         text: str,
         id: str | None = None,
         service: str | None = None,
         cluster: str | None = None,
         namespace: str | None = None,
-        severity: str | None = None,
+        severity: KnowledgeSeverity | None = None,
         status: str | None = None,
         started_at: str | None = None,
         tags: list[str] | None = None,

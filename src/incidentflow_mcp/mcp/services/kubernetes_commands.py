@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from incidentflow_mcp.mcp.errors import tool_error
+from incidentflow_mcp.mcp.errors import is_tool_error, tool_error
 from incidentflow_mcp.mcp.services import kubernetes_analysis as analysis
 from incidentflow_mcp.platform_api.agent_commands_client import PlatformAPIAgentCommandsClient
 from incidentflow_mcp.tools.contracts import ErrorCode
@@ -30,13 +30,6 @@ _UNAUTHORIZED_CLUSTER_MESSAGE = (
     "You are not authorized to access this Kubernetes cluster or namespace."
 )
 _MISSING_NAMESPACE_MESSAGE = "Please specify a namespace, or use list_namespaces first."
-_K8S_RBAC_ACTIONS: dict[str, tuple[str, dict[str, Any]]] = {
-    "list_namespaces": ("k8s.list_namespaces", {}),
-    "list_pods": ("k8s.list_pods", {}),
-    "list_events": ("k8s.list_events", {}),
-    "list_deployments": ("k8s.list_deployments", {}),
-    "list_services": ("k8s.list_services", {}),
-}
 
 # These are deliberately short, in-process caches for stable read operations.
 # They reduce duplicate platform -> gateway -> agent round trips without making
@@ -335,6 +328,80 @@ async def _send_k8s_command(
     return response
 
 
+_PERMISSION_PROBE_KEYS = (
+    "list_pods",
+    "get_logs",
+    "list_events",
+    "list_deployments",
+    "list_services",
+)
+_K8S_INTERNAL_PROBES_KEY = "_incidentflow_k8s_probes"
+
+
+async def _probe_namespace_permissions(
+    *,
+    client: PlatformAPIAgentCommandsClient,
+    bearer_token: str,
+    cluster_id: str,
+    namespace: str | None,
+    timeout_seconds: int,
+    cluster_wide_fallback: bool = False,
+) -> dict[str, dict[str, Any] | None]:
+    """Run the read-permission probes for one namespace concurrently.
+
+    list_events/list_deployments/list_services run in parallel with the
+    list_pods -> get_pod_logs chain (logs need a pod name), so the critical path
+    is two agent round trips instead of five sequential ones.
+    """
+    results: dict[str, dict[str, Any] | None] = dict.fromkeys(_PERMISSION_PROBE_KEYS)
+    if not namespace and not cluster_wide_fallback:
+        return results
+    scope: dict[str, Any] = {"namespace": namespace} if namespace else {}
+
+    async def _send(action: str, params: dict[str, Any]) -> dict[str, Any]:
+        return await _send_k8s_command(
+            client=client,
+            bearer_token=bearer_token,
+            cluster_id=cluster_id,
+            action=action,
+            params=params,
+            timeout_seconds=timeout_seconds,
+        )
+
+    async def _pods_then_logs() -> tuple[dict[str, Any], dict[str, Any] | None]:
+        pods_response = await _send("k8s.list_pods", dict(scope))
+        pods = _command_data(pods_response, "pods")
+        first_pod = next((pod for pod in pods if isinstance(pod, dict)), None)
+        if first_pod is None:
+            return pods_response, None
+        logs_response = await _send(
+            "k8s.get_pod_logs",
+            {
+                "namespace": first_pod.get("namespace") or namespace,
+                "pod": first_pod.get("name"),
+                "tail_lines": 1,
+            },
+        )
+        return pods_response, logs_response
+
+    (pods_response, logs_response), events, deployments, services = await asyncio.gather(
+        _pods_then_logs(),
+        _send("k8s.list_events", dict(scope)),
+        _send("k8s.list_deployments", dict(scope)),
+        _send("k8s.list_services", dict(scope)),
+    )
+    results.update(
+        {
+            "list_pods": pods_response,
+            "get_logs": logs_response,
+            "list_events": events,
+            "list_deployments": deployments,
+            "list_services": services,
+        }
+    )
+    return results
+
+
 async def _k8s_agent_status_payload(
     *,
     client: PlatformAPIAgentCommandsClient,
@@ -436,53 +503,19 @@ async def _k8s_connection_health_payload(
     list_namespaces_ms = round((time.perf_counter() - started) * 1000, 2)
     latency_ms = list_namespaces_ms
     namespaces = _namespace_names(_command_data(namespaces_response, "namespaces"))
-    permissions: dict[str, bool | None] = {
-        "list_namespaces": _command_ok(namespaces_response),
-        "list_pods": None,
-        "get_logs": None,
-        "list_events": None,
-        "list_deployments": None,
-        "list_services": None,
-    }
-
-    if namespaces:
-        namespace = namespaces[0]
-        checks = {
-            "list_pods": ("k8s.list_pods", {"namespace": namespace}),
-            "list_events": ("k8s.list_events", {"namespace": namespace}),
-            "list_deployments": ("k8s.list_deployments", {"namespace": namespace}),
-            "list_services": ("k8s.list_services", {"namespace": namespace}),
-        }
-        pod_items: list[Any] = []
-        for key, (action, params) in checks.items():
-            response = await _send_k8s_command(
-                client=client,
-                bearer_token=bearer_token,
-                cluster_id=str(resolved_cluster_id),
-                action=action,
-                params=params,
-                timeout_seconds=timeout_seconds,
-            )
-            command_responses.append(response)
-            permissions[key] = _command_ok(response)
-            if key == "list_pods":
-                pod_items = _command_data(response, "pods")
-        first_pod = next((pod for pod in pod_items if isinstance(pod, dict)), None)
-        if first_pod is not None:
-            response = await _send_k8s_command(
-                client=client,
-                bearer_token=bearer_token,
-                cluster_id=str(resolved_cluster_id),
-                action="k8s.get_pod_logs",
-                params={
-                    "namespace": first_pod.get("namespace") or namespace,
-                    "pod": first_pod.get("name"),
-                    "tail_lines": 1,
-                },
-                timeout_seconds=timeout_seconds,
-            )
-            command_responses.append(response)
-            permissions["get_logs"] = _command_ok(response)
+    probes = await _probe_namespace_permissions(
+        client=client,
+        bearer_token=bearer_token,
+        cluster_id=str(resolved_cluster_id),
+        namespace=namespaces[0] if namespaces else None,
+        timeout_seconds=timeout_seconds,
+    )
+    command_responses.extend(response for response in probes.values() if response is not None)
+    permissions: dict[str, bool | None] = {"list_namespaces": _command_ok(namespaces_response)}
+    for key in _PERMISSION_PROBE_KEYS:
+        response = probes.get(key)
+        permissions[key] = _command_ok(response) if response is not None else None
+    probes_ms = round((time.perf_counter() - started) * 1000 - list_namespaces_ms, 2)
 
     total_health_ms = round((time.perf_counter() - _health_start) * 1000, 2)
     latency_interpretation = (
@@ -497,6 +530,7 @@ async def _k8s_connection_health_payload(
             "latency_breakdown": {
                 "agent_lookup_ms": agent_lookup_ms,
                 "list_namespaces_ms": list_namespaces_ms,
+                "permission_probes_ms": probes_ms,
                 "total_health_check_ms": total_health_ms,
                 "mcp_handler_ms": None,  # measured by HTTP middleware, not available here
             },
@@ -509,7 +543,67 @@ async def _k8s_connection_health_payload(
             "checked_at": _checked_at(),
         }
     )
+    # Raw probe results stay internal so include_rbac can reuse them instead of
+    # re-running every agent command (it used to double the round trips).
+    status[_K8S_INTERNAL_PROBES_KEY] = {"list_namespaces": namespaces_response, **probes}
     return status
+
+
+def _rbac_payload_from_probes(probes: dict[str, dict[str, Any] | None]) -> dict[str, Any]:
+    """Build the `rbac` section from the responses the health probe already collected."""
+    started = time.perf_counter()
+    results: dict[str, dict[str, Any]] = {}
+    for key in ("list_namespaces", *_PERMISSION_PROBE_KEYS):
+        response = probes.get(key)
+        if response is not None:
+            results[key] = _permission_result(response)
+        elif key == "get_logs":
+            results[key] = {
+                "allowed": None,
+                "error_code": None,
+                "message": "No visible pods available to verify log access.",
+            }
+        else:
+            results[key] = {
+                "allowed": None,
+                "error_code": None,
+                "message": "No visible namespace available to verify this permission.",
+            }
+    responses = [response for response in probes.values() if response is not None]
+    return {
+        "read_only": True,
+        "permissions": results,
+        "checked_at": _checked_at(),
+        "meta": _performance_metadata(started, responses),
+    }
+
+
+_AGENT_STATUS_FIELDS = (
+    "cluster_id",
+    "cluster_name",
+    "environment",
+    "agent_id",
+    "agent_version",
+    "agent_status",
+    "healthy",
+    "last_seen_at",
+    "last_heartbeat_at",
+    "checked_at",
+)
+
+
+def agent_status_from_health(health: dict[str, Any]) -> dict[str, Any]:
+    """Return the `agent` section from the cluster lookup the health check already did."""
+    if is_tool_error(health):
+        return copy.deepcopy(health)
+    agent = {key: health.get(key) for key in _AGENT_STATUS_FIELDS}
+    agent["status"] = "connected" if health.get("healthy") is True else "offline"
+    return agent
+
+
+def pop_internal_probes(payload: dict[str, Any]) -> dict[str, dict[str, Any] | None]:
+    probes = payload.pop(_K8S_INTERNAL_PROBES_KEY, None)
+    return probes if isinstance(probes, dict) else {}
 
 
 def _overview_payload(
@@ -558,6 +652,13 @@ def _overview_payload(
     }
 
 
+async def _reuse_or_send(prefetched: dict[str, Any] | None, **kwargs: Any) -> dict[str, Any]:
+    """Use a response the caller already fetched for exactly this command."""
+    if prefetched is not None:
+        return prefetched
+    return await _send_k8s_command(**kwargs)
+
+
 async def _k8s_cluster_overview_payload(
     *,
     client: PlatformAPIAgentCommandsClient,
@@ -565,19 +666,23 @@ async def _k8s_cluster_overview_payload(
     cluster_id: str,
     namespace: str | None = None,
     timeout_seconds: int = 30,
+    prefetched_pods: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
-    namespaces_response = await _send_k8s_command(
-        client=client,
-        bearer_token=bearer_token,
-        cluster_id=cluster_id,
-        action="k8s.list_namespaces",
-        params={},
-        timeout_seconds=timeout_seconds,
-    )
-    namespaces = _namespace_names(_command_data(namespaces_response, "namespaces"))
     if namespace:
+        # One namespace: listing every namespace first was a wasted round trip.
+        namespaces_response: dict[str, Any] = {"status": "succeeded", "error": None}
         namespaces = [namespace]
+    else:
+        namespaces_response = await _send_k8s_command(
+            client=client,
+            bearer_token=bearer_token,
+            cluster_id=cluster_id,
+            action="k8s.list_namespaces",
+            params={},
+            timeout_seconds=timeout_seconds,
+        )
+        namespaces = _namespace_names(_command_data(namespaces_response, "namespaces"))
 
     pods: list[Any] = []
     deployments: list[Any] = []
@@ -595,7 +700,8 @@ async def _k8s_cluster_overview_payload(
                 services_response,
                 events_response,
             ) = await asyncio.gather(
-                _send_k8s_command(
+                _reuse_or_send(
+                    prefetched_pods if item == namespace else None,
                     client=client,
                     bearer_token=bearer_token,
                     cluster_id=cluster_id,
@@ -668,53 +774,24 @@ async def _k8s_rbac_check_payload(
     timeout_seconds: int = 30,
 ) -> dict[str, Any]:
     started = time.perf_counter()
-    results: dict[str, dict[str, Any]] = {}
-    command_responses: list[dict[str, Any]] = []
-    namespace: str | None = None
-    first_pod: dict[str, Any] | None = None
-    for key, (action, params) in _K8S_RBAC_ACTIONS.items():
-        response = await _send_k8s_command(
-            client=client,
-            bearer_token=bearer_token,
-            cluster_id=cluster_id,
-            action=action,
-            params=params if namespace is None else {**params, "namespace": namespace},
-            timeout_seconds=timeout_seconds,
-        )
-        command_responses.append(response)
-        results[key] = _permission_result(response)
-        if key == "list_namespaces":
-            names = _namespace_names(_command_data(response, "namespaces"))
-            namespace = names[0] if names else None
-        if key == "list_pods":
-            pods = _command_data(response, "pods")
-            first_pod = next((pod for pod in pods if isinstance(pod, dict)), None)
-
-    if first_pod is None:
-        results["get_logs"] = {
-            "allowed": None,
-            "error_code": None,
-            "message": "No visible pods available to verify log access.",
-        }
-    else:
-        response = await _send_k8s_command(
-            client=client,
-            bearer_token=bearer_token,
-            cluster_id=cluster_id,
-            action="k8s.get_pod_logs",
-            params={
-                "namespace": first_pod.get("namespace") or namespace,
-                "pod": first_pod.get("name"),
-                "tail_lines": 1,
-            },
-            timeout_seconds=timeout_seconds,
-        )
-        command_responses.append(response)
-        results["get_logs"] = _permission_result(response)
-
-    return {
-        "read_only": True,
-        "permissions": results,
-        "checked_at": _checked_at(),
-        "meta": _performance_metadata(started, command_responses),
-    }
+    namespaces_response = await _send_k8s_command(
+        client=client,
+        bearer_token=bearer_token,
+        cluster_id=cluster_id,
+        action="k8s.list_namespaces",
+        params={},
+        timeout_seconds=timeout_seconds,
+    )
+    names = _namespace_names(_command_data(namespaces_response, "namespaces"))
+    probes = await _probe_namespace_permissions(
+        client=client,
+        bearer_token=bearer_token,
+        cluster_id=cluster_id,
+        namespace=names[0] if names else None,
+        timeout_seconds=timeout_seconds,
+        cluster_wide_fallback=True,
+    )
+    payload = _rbac_payload_from_probes({"list_namespaces": namespaces_response, **probes})
+    responses = [namespaces_response, *(r for r in probes.values() if r is not None)]
+    payload["meta"] = _performance_metadata(started, responses)
+    return payload

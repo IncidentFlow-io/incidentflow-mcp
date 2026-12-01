@@ -1,56 +1,4 @@
 {
-  "$defs": {
-    "KnowledgeResult": {
-      "additionalProperties": true,
-      "properties": {
-        "id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "score": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "title": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "type": "object"
-    }
-  },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.public-knowledge-search.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -64,13 +12,53 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
-          "description": "Normalized public search response (review #9).\n\nPermissive until the platform-api search payload is pinned: the handler adapter\nalways surfaces the normalized fields, while upstream extras are tolerated so a\nlive response never fails validation.",
+          "additionalProperties": false,
           "properties": {
+            "deprecated_fields": {
+              "anyOf": [
+                {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "extensions": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "next_cursor": {
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "publicResults": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
@@ -91,7 +79,8 @@
             },
             "results": {
               "items": {
-                "$ref": "#/$defs/KnowledgeResult"
+                "additionalProperties": true,
+                "type": "object"
               },
               "type": "array"
             },
@@ -112,6 +101,21 @@
                 {
                   "minimum": 0,
                   "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "workspaceResults": {
+              "anyOf": [
+                {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
                 },
                 {
                   "type": "null"
