@@ -235,6 +235,23 @@ write or unchanged re-save returns `persistence_state: "committed"` and
 current point. Dry runs return `not_written` and `not_indexed` after local
 validation. Older Platform API versions can omit these states and the UI UUID.
 
+### Knowledge search scores and write timings
+
+Each search hit can include `match_type`, `matched_fields`, and `score_type`.
+For example, an exact document ID match returns
+`{"score": 2.5, "match_type": "exact", "matched_fields": ["document_id"], "score_type": "ranking"}`.
+Exact and keyword scores are ranking weights. Semantic hits use
+`score_type: "cosine_similarity"` and have no matched fields. Neither score is
+a probability. Older Platform API versions may omit the metadata.
+
+When available, `knowledge_upsert` returns Platform API timings in
+`timings_ms`. `persistence` covers PostgreSQL write and commit or rollback,
+`embedding` covers vector generation, and `qdrant_indexing` covers index
+preparation and the point write. `qdrant_snapshot` describes the previous
+point read on update. `precheck` covers the initial document lookup, and
+`total` includes the remaining Platform API work. Skipped phases are omitted.
+Prometheus records the same phases in `incidentflow_platform_api_knowledge_upsert_phase_duration_seconds`.
+
 ### Grafana
 
 - Metrics and dashboard analysis expose `dataset` for queried source series,

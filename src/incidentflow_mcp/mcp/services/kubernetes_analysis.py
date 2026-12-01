@@ -471,25 +471,47 @@ def _diagnose_pod(
 
     issues: list[dict[str, Any]] = []
     recommendations: list[str] = []
+    historical_warnings: list[str] = []
+    running_ready = phase == "running" and not not_ready
 
-    if "backoff" in event_reasons or "crashloopbackoff" in event_reasons:
+    if running_ready:
+        if event_reasons & {"backoff", "crashloopbackoff"}:
+            historical_warnings.append("CrashLoopBackOff")
+        if event_reasons & {"imagepullbackoff", "errimagepull"}:
+            historical_warnings.append("ImagePullBackOff")
+        elif any("pull" in msg for msg in event_messages) and "failed" in event_reasons:
+            historical_warnings.append("ImagePullFailure")
+        if "oomkilling" in event_reasons or any("oom" in msg for msg in event_messages):
+            historical_warnings.append("OOMKilled")
+        if "failedscheduling" in event_reasons:
+            historical_warnings.append("FailedScheduling")
+        if total_restarts > 5:
+            historical_warnings.append("HighRestartCount")
+
+    if not running_ready and ("backoff" in event_reasons or "crashloopbackoff" in event_reasons):
         issues.append({"type": "CrashLoopBackOff", "severity": "critical"})
         recommendations.append("Run k8s_get_pod_logs to find the crash reason")
 
-    if "imagepullbackoff" in event_reasons or "errimagepull" in event_reasons:
+    if not running_ready and event_reasons & {"imagepullbackoff", "errimagepull"}:
         issues.append({"type": "ImagePullBackOff", "severity": "critical"})
         recommendations.append("Check image name, tag, and registry credentials")
-    elif any("pull" in msg for msg in event_messages) and "failed" in event_reasons:
+    elif (
+        not running_ready
+        and "failed" in event_reasons
+        and any("pull" in msg for msg in event_messages)
+    ):
         issues.append({"type": "ImagePullFailure", "severity": "critical"})
         recommendations.append("Check image name, tag, and registry credentials")
 
-    if "oomkilling" in event_reasons or any("oom" in msg for msg in event_messages):
+    if not running_ready and (
+        "oomkilling" in event_reasons or any("oom" in msg for msg in event_messages)
+    ):
         issues.append({"type": "OOMKilled", "severity": "critical"})
         recommendations.append(
             "Container exceeded memory limit — increase resources.limits.memory or fix memory leak"
         )
 
-    if "failedscheduling" in event_reasons:
+    if not running_ready and "failedscheduling" in event_reasons:
         issues.append({"type": "FailedScheduling", "severity": "warning"})
         recommendations.append("Check node resources and pod resource requests")
 
@@ -498,18 +520,21 @@ def _diagnose_pod(
     startup_msgs = [msg for msg in event_messages if "startup" in msg]
     if "unhealthy" in event_reasons:
         current_probe_failure = bool(not_ready) or phase != "running"
-        restart_probe_failure = total_restarts > 0
         if readiness_msgs and current_probe_failure:
             issues.append({"type": "ReadinessProbeFailure", "severity": "warning"})
             recommendations.append("Check readiness probe endpoint and application startup time")
-        if liveness_msgs and (current_probe_failure or restart_probe_failure):
+        if liveness_msgs and current_probe_failure:
             issues.append({"type": "LivenessProbeFailure", "severity": "warning"})
             recommendations.append("Check liveness probe — container may be restarting")
         if startup_msgs and current_probe_failure:
             issues.append({"type": "StartupProbeFailure", "severity": "warning"})
             recommendations.append("Startup probe failed — consider increasing initialDelaySeconds")
 
-    if total_restarts > 5 and not any(i["type"] == "CrashLoopBackOff" for i in issues):
+    if (
+        not running_ready
+        and total_restarts > 5
+        and not any(i["type"] == "CrashLoopBackOff" for i in issues)
+    ):
         issues.append({"type": "HighRestartCount", "count": total_restarts, "severity": "warning"})
         recommendations.append(
             f"Pod has restarted {total_restarts} times — check logs for past crash reasons"
@@ -540,7 +565,6 @@ def _diagnose_pod(
             "Containers are not ready — check readiness probe and application startup"
         )
 
-    historical_warnings: list[str] = []
     if "unhealthy" in event_reasons and not issues and phase == "running" and not not_ready:
         if readiness_msgs:
             historical_warnings.append("ReadinessProbeFailure")
@@ -792,8 +816,8 @@ def _diagnose_pod_from_description(
 
     Separates current_issues (pod needs attention now) from historical_warnings
     (problems that occurred during startup/rollout but the pod is now healthy).
-    A pod that is Running+Ready with 0 restarts is treated as healthy even if
-    probe-failure events exist in its history.
+    Cumulative restarts and events describe previous attempts. Current phase,
+    readiness and container states determine whether the pod is serving now.
     """
     phase = str(status.get("phase") or "").lower()
     ready = bool(status.get("ready"))
@@ -801,9 +825,8 @@ def _diagnose_pod_from_description(
     historical_warnings: list[dict[str, Any]] = []
     recommendations: list[str] = []
 
-    total_restarts = sum(
-        int(c.get("restart_count") or 0) for c in containers if isinstance(c, dict)
-    )
+    not_ready = [c.get("name") for c in containers if isinstance(c, dict) and not c.get("ready")]
+    running_ready = phase == "running" and ready and not not_ready
 
     for c in containers:
         if not isinstance(c, dict):
@@ -812,7 +835,8 @@ def _diagnose_pod_from_description(
         restart_count = int(c.get("restart_count") or 0)
 
         # Current waiting state — always a live issue
-        waiting = (c.get("state") or {}).get("waiting") or {}
+        state = c.get("state") or {}
+        waiting = state.get("waiting") or {}
         w_reason = str(waiting.get("reason") or "").lower()
         w_message = str(waiting.get("message") or "").lower()
         if "crashloopbackoff" in w_reason:
@@ -849,13 +873,17 @@ def _diagnose_pod_from_description(
             if w_message:
                 recommendations.append(f"Container {name} waiting: {w_message[:120]}")
 
-        # Last termination reason (OOMKilled)
-        # Historical if pod is now Ready with 0 restarts; current if restarts are ongoing
+        if state.get("terminated") and phase == "running":
+            current_issues.append(
+                {"type": "ContainerTerminated", "container": name, "severity": "warning"}
+            )
+
+        # Last termination belongs to the previous attempt when the pod is serving.
         last_term = _container_last_termination(c) or {}
         termination_reason = str(last_term.get("reason") or "")
         termination_reason_lower = termination_reason.lower()
         if termination_reason_lower == "oomkilled":
-            if restart_count > 0 or not ready or phase != "running":
+            if not running_ready or waiting or state.get("terminated"):
                 current_issues.append(
                     {
                         "type": "OOMKilled",
@@ -875,12 +903,18 @@ def _diagnose_pod_from_description(
                         "note": "Pod recovered and is now Ready",
                     }
                 )
-        elif last_term and restart_count > 0 and phase == "running" and ready:
-            exit_code = last_term.get("exit_code") or last_term.get("exitCode")
+        elif (
+            last_term
+            and restart_count > 0
+            and running_ready
+            and not waiting
+            and not state.get("terminated")
+        ):
+            exit_code = last_term.get("exit_code", last_term.get("exitCode"))
             finished_at = last_term.get("finished_at") or last_term.get("finishedAt")
             message = (
                 f"Container was previously terminated with exit code {exit_code}. "
-                "The pod has remained healthy since restart."
+                "The pod is currently Running and Ready."
             )
             historical_warnings.append(
                 {
@@ -894,17 +928,10 @@ def _diagnose_pod_from_description(
                 }
             )
 
-    # Pod is currently stable if Running+Ready with no container waiting states
-    pod_currently_ok = (
-        phase == "running"
-        and ready
-        and total_restarts == 0
-        and not any(i["type"] in {"CrashLoopBackOff", "ImagePullBackOff"} for i in current_issues)
-    )
+    pod_currently_ok = running_ready and not current_issues
 
     # Event-based issues — collect per-reason metadata from events
     event_reasons: set[str] = set()
-    event_messages: list[str] = []
     probe_events: dict[str, dict[str, Any]] = {}  # probe_type → last event info
     for e in events:
         if not isinstance(e, dict):
@@ -913,7 +940,6 @@ def _diagnose_pod_from_description(
         if r:
             event_reasons.add(r)
         msg = str(e.get("message") or "").lower()
-        event_messages.append(msg)
         if r == "unhealthy":
             for probe in ("readiness", "liveness", "startup"):
                 if probe in msg:
@@ -953,7 +979,7 @@ def _diagnose_pod_from_description(
                 historical_warnings.append(
                     {
                         "type": issue_type,
-                        "reason": f"{probe.title()} probe failed during startup/rollout",
+                        "reason": f"Previous {probe} probe failure; pod is currently Ready",
                         "last_seen": info.get("last_seen"),
                         "count": info.get("count"),
                     }
@@ -986,7 +1012,6 @@ def _diagnose_pod_from_description(
         recommendations.append("Node may be unreachable — check node status")
 
     # Containers not ready with no specific cause yet detected
-    not_ready = [c.get("name") for c in containers if isinstance(c, dict) and not c.get("ready")]
     if not_ready and not current_issues and phase == "running":
         current_issues.append(
             {
@@ -999,7 +1024,10 @@ def _diagnose_pod_from_description(
             "Containers are not ready — check readiness probe and application startup"
         )
 
-    healthy = not current_issues and phase == "running" and not not_ready
+    if phase == "running" and not ready and not current_issues:
+        current_issues.append({"type": "PodNotReady", "severity": "warning"})
+
+    healthy = running_ready and not current_issues
     return {
         "healthy": healthy,
         "current_issues": current_issues,
