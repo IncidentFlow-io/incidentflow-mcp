@@ -156,19 +156,30 @@ async def _acquire_with_queue(budget: ToolExecutionBudget) -> tuple[bool, float]
             return True, 0.0
         if budget.acquire_queue is not None and not await budget.acquire_queue():
             return False, 0.0
+        acquired = False
         interval = QUEUE_POLL_INTERVAL_SECONDS
         mcp_tool_queued_executions.inc()
         try:
             while True:
                 await anyio.sleep(interval)
-                if await budget.acquire():
+                acquired = await budget.acquire()
+                if acquired:
                     return True, time.monotonic() - started
                 interval = min(interval * 1.5, QUEUE_POLL_MAX_INTERVAL_SECONDS)
         finally:
             mcp_tool_queued_executions.dec()
             if budget.release_queue is not None:
-                with anyio.move_on_after(1, shield=True):
-                    await budget.release_queue()
+                try:
+                    with anyio.move_on_after(1, shield=True):
+                        await budget.release_queue()
+                except BaseException:
+                    # Admission has not returned to run_within_budget yet.
+                    if acquired:
+                        with anyio.move_on_after(1, shield=True):
+                            await budget.release()
+                    with anyio.move_on_after(1, shield=True):
+                        await budget.release_queue()
+                    raise
     return False, time.monotonic() - started
 
 

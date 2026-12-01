@@ -133,6 +133,13 @@ async def test_upsert_knowledge_sends_document_id() -> None:
             "entry_id": "f59e4f03-9999-41bf-8f66-69134f7771fb",
             "persistence_state": "committed",
             "indexing_state": "indexed",
+            "timings_ms": {
+                "precheck": 4.5,
+                "embedding": 250.0,
+                "qdrant_indexing": 73.0,
+                "persistence": 40.0,
+                "total": 380.0,
+            },
             "stored": True,
             "operation": "updated",
             "created": False,
@@ -168,6 +175,7 @@ async def test_upsert_knowledge_sends_document_id() -> None:
     assert result["entry_id"] == result["ui_id"] == "f59e4f03-9999-41bf-8f66-69134f7771fb"
     assert result["persistence_state"] == "committed"
     assert result["indexing_state"] == "indexed"
+    assert result["timings_ms"]["embedding"] == 250.0
 
 
 @pytest.mark.asyncio

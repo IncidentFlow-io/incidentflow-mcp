@@ -1353,7 +1353,7 @@ def test_build_describe_response_keeps_running_ready_restart_healthy() -> None:
             "finished_at": "2000-01-01T00:00:00Z",
             "message": (
                 "Container was previously terminated with exit code 137. "
-                "The pod has remained healthy since restart."
+                "The pod is currently Running and Ready."
             ),
         }
     ]
@@ -1369,7 +1369,7 @@ def test_build_describe_response_keeps_running_ready_restart_healthy() -> None:
         "code": "PreviousContainerTermination",
         "message": (
             "Container was previously terminated with exit code 137. "
-            "The pod has remained healthy since restart."
+            "The pod is currently Running and Ready."
         ),
         "container": "prometheus-server",
         "exit_code": 137,
@@ -2185,3 +2185,59 @@ async def test_namespace_overview_skips_redundant_agent_round_trips() -> None:
     actions = sorted(action for action, _ in client.dispatch_calls)
     assert actions == ["k8s.list_deployments", "k8s.list_events", "k8s.list_services"]
     assert overview["pods_total"] == 1
+
+
+@pytest.mark.parametrize("termination_reason", ["Error", "OOMKilled"])
+@pytest.mark.parametrize("ready", [True, False])
+def test_describe_platform_pod_after_restart_with_startup_warnings(
+    termination_reason: str, ready: bool
+) -> None:
+    result = _build_describe_response(
+        {
+            "metadata": {"name": "platform-api-test", "namespace": "test"},
+            "status": {"phase": "Running", "ready": ready},
+            "containers": [
+                {
+                    "name": "platform-api",
+                    "ready": ready,
+                    "restart_count": 1,
+                    "state": {"running": {"started_at": "2026-12-01T15:00:17Z"}},
+                    "last_state": {
+                        "terminated": {
+                            "reason": termination_reason,
+                            "exit_code": 3,
+                            "finished_at": "2026-12-01T15:00:16Z",
+                        }
+                    },
+                }
+            ],
+            "events": [
+                {"reason": "Unhealthy", "message": "Startup probe failed", "last_seen": timestamp}
+                for timestamp in ("2026-12-01T14:59:34Z", "2026-12-01T15:00:41Z")
+            ],
+        },
+        include_details=False,
+    )
+    diagnosis = result["data"]["diagnosis"]
+    assert diagnosis["healthy"] is ready
+    if ready:
+        assert diagnosis["current_issues"] == []
+        assert [issue["type"] for issue in diagnosis["historical_warnings"]] == [
+            "OOMKilled" if termination_reason == "OOMKilled" else "PreviousContainerTermination",
+            "StartupProbeFailure",
+        ]
+    else:
+        assert "StartupProbeFailure" in {issue["type"] for issue in diagnosis["current_issues"]}
+
+
+def test_status_pod_historical_liveness_failure_does_not_override_ready_after_restart() -> None:
+    result = _diagnose_pod(
+        {
+            "phase": "Running",
+            "containers": [{"name": "platform-api", "ready": True, "restart_count": 1}],
+        },
+        [{"reason": "Unhealthy", "message": "Liveness probe failed"}],
+    )
+    assert result["healthy"]
+    assert result["issues"] == []
+    assert result["historical_warnings"] == ["LivenessProbeFailure"]

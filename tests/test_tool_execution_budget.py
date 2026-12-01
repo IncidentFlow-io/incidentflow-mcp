@@ -74,10 +74,18 @@ def _request() -> Request:
     return Request(scope, receive)
 
 
-def _guard(store, *, timeout_seconds: int = 30, concurrency: int = 1, queue: float = 0.0):
+def _guard(
+    store,
+    *,
+    timeout_seconds: int = 30,
+    concurrency: int = 1,
+    queue: float = 0.0,
+    bucket_scope: str = "principal",
+):
     settings = Settings(
         _env_file=None,
         tool_concurrency_queue_timeout_seconds=queue,
+        rate_limit_authenticated_bucket_scope=bucket_scope,
         redis_url="redis://test-only",
         platform_api_base_url=None,
         tool_concurrency_authenticated=concurrency,
@@ -624,6 +632,43 @@ async def test_two_replicas_share_redis_leases() -> None:
         ):
             print(f"{label}_median_ms={median(measurements) * 1000:.2f}")
 
+        # Both users in w1 share its execution limit even on different replicas.
+        # A request from the same user in w2 has separate capacity.
+        ws_replicas = [
+            _guard(store, concurrency=1, queue=0.25, bucket_scope="workspace") for store in stores
+        ]
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def hold_tool() -> dict[str, bool]:
+            started.set()
+            await finish.wait()
+            return {"ok": True}
+
+        async def quick_tool() -> dict[str, bool]:
+            return {"ok": True}
+
+        async def in_workspace(replica, workspace, user, tool):
+            guard, resolver = ws_replicas[replica]
+            return await _drain(
+                await _guarded_call(
+                    guard, resolver, _identity(workspace, user), _tool_endpoint(tool)
+                )
+            )
+
+        held = asyncio.create_task(in_workspace(0, "w1", "u1", hold_tool))
+        try:
+            await asyncio.wait_for(started.wait(), 1)
+            assert (await in_workspace(1, "w2", "u1", quick_tool))["result"] == {"ok": True}
+            before = time.monotonic()
+            rejected = await asyncio.wait_for(in_workspace(1, "w1", "u2", quick_tool), 1)
+            assert time.monotonic() - before >= 0.20
+            assert rejected["result"]["error"]["details"]["reason"] == "concurrency_limit"
+            assert not await stores[0]._client.keys(f"{prefix}:concurrency-leases:tool-queue:*")
+        finally:
+            finish.set()
+            assert (await held)["result"] == {"ok": True}
+        assert (await in_workspace(1, "w1", "u2", quick_tool))["result"] == {"ok": True}
+
         first, second = stores
         bucket = {"scope": "lease-test", "identity_key": "w1"}
         assert await first.acquire_concurrency(**bucket, limit=1, ttl_ms=30, lease="expired")
@@ -732,3 +777,50 @@ async def test_queue_slot_limit_rejects_excess_and_recovers(rate_limit_store) ->
         for result in await asyncio.gather(running, queued):
             assert result["result"] == {"ok": True}
     assert rate_limit_store._concurrency == {}
+
+
+async def test_task_cancel_during_queue_cleanup_releases_new_execution_slot() -> None:
+    occupied = True
+    release_started = asyncio.Event()
+    execution_releases = 0
+    queue_released = False
+
+    async def acquire() -> bool:
+        return not occupied
+
+    async def enter_queue() -> bool:
+        nonlocal occupied
+        occupied = False
+        return True
+
+    async def release_queue() -> None:
+        nonlocal queue_released
+        if not release_started.is_set():
+            release_started.set()
+            await asyncio.sleep(10)
+        queue_released = True
+
+    async def release_execution() -> None:
+        nonlocal execution_releases
+        execution_releases += 1
+
+    async def should_not_run() -> None:
+        pytest.fail("A cancelled request reached its handler")
+
+    budget = _counting_budget()
+    budget.acquire = acquire
+    budget.release = release_execution
+    budget.acquire_queue = enter_queue
+    budget.release_queue = release_queue
+    budget.queue_timeout_seconds = 2
+    token = set_current_budget(budget)
+    try:
+        execution = asyncio.create_task(run_within_budget(_TOOL, should_not_run))
+    finally:
+        reset_current_budget(token)
+    await asyncio.wait_for(release_started.wait(), 1)
+    execution.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await execution
+    assert execution_releases == 1
+    assert queue_released

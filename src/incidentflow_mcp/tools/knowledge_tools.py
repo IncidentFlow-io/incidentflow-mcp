@@ -139,6 +139,9 @@ async def _upsert_doc(
             "stored": result.get("stored", True),
             "persistence_state": result.get("persistence_state"),
             "indexing_state": result.get("indexing_state"),
+            **(
+                {"timings_ms": result["timings_ms"]} if result.get("timings_ms") is not None else {}
+            ),
             "type": doc_type,
             "id": external_id,
             "title": title,

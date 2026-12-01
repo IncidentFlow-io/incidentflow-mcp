@@ -542,6 +542,16 @@ class KnowledgeGetData(BaseModel):
     extensions: dict[str, Any] | None = None
 
 
+class KnowledgeUpsertTimings(BaseModel):
+    model_config = _STRICT
+    precheck: float
+    persistence: float
+    total: float
+    embedding: float | None = None
+    qdrant_snapshot: float | None = None
+    qdrant_indexing: float | None = None
+
+
 class KnowledgeUpsertData(BaseModel):
     """`knowledge_upsert` — strict; two variants (stored / dry_run) unified."""
 
@@ -564,6 +574,7 @@ class KnowledgeUpsertData(BaseModel):
     text_hash: str | None = None
     persistence_state: Literal["committed", "not_written"] | None = None
     indexing_state: Literal["indexed", "not_indexed"] | None = None
+    timings_ms: KnowledgeUpsertTimings | None = None
     dry_run: bool | None = None
     validated: bool | None = None
     # dry-run echoes the document that *would* be written (a payload dict).

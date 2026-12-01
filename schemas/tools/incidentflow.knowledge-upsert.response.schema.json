@@ -1,4 +1,59 @@
 {
+  "$defs": {
+    "KnowledgeUpsertTimings": {
+      "additionalProperties": false,
+      "properties": {
+        "embedding": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "persistence": {
+          "type": "number"
+        },
+        "precheck": {
+          "type": "number"
+        },
+        "qdrant_indexing": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "qdrant_snapshot": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "total": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "precheck",
+        "persistence",
+        "total"
+      ],
+      "type": "object"
+    }
+  },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.knowledge-upsert.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -140,6 +195,17 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "timings_ms": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/KnowledgeUpsertTimings"
                 },
                 {
                   "type": "null"
