@@ -1,98 +1,4 @@
 {
-  "$defs": {
-    "MetricSample": {
-      "properties": {
-        "timestamp": {
-          "type": "number"
-        },
-        "value": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "timestamp",
-        "value"
-      ],
-      "type": "object"
-    },
-    "MetricSeries": {
-      "additionalProperties": true,
-      "properties": {
-        "metric": {
-          "additionalProperties": {
-            "type": "string"
-          },
-          "type": "object"
-        },
-        "samples": {
-          "items": {
-            "$ref": "#/$defs/MetricSample"
-          },
-          "type": "array"
-        }
-      },
-      "type": "object"
-    },
-    "PanelAnalysis": {
-      "additionalProperties": true,
-      "properties": {
-        "anomalies": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
-        },
-        "datasource_uid": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "expr": {
-          "default": "",
-          "type": "string"
-        },
-        "panel_title": {
-          "default": "",
-          "type": "string"
-        },
-        "result_type": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "series": {
-          "items": {
-            "$ref": "#/$defs/MetricSeries"
-          },
-          "type": "array"
-        },
-        "warning": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "type": "object"
-    }
-  },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.analyze-dashboard-health.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -106,7 +12,8 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
+          "additionalProperties": false,
+          "description": "`analyze_dashboard_health`.",
           "properties": {
             "analysis_window": {
               "anyOf": [
@@ -118,8 +25,7 @@
                   "type": "null"
                 }
               ],
-              "default": null,
-              "description": "Requested and analyzed period, period of the returned points, whether anomaly detection used the full series, and how returned points were reduced."
+              "default": null
             },
             "dashboard_title": {
               "default": "",
@@ -128,11 +34,46 @@
             "dashboard_uid": {
               "type": "string"
             },
+            "extensions": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "panels": {
               "items": {
-                "$ref": "#/$defs/PanelAnalysis"
+                "additionalProperties": true,
+                "type": "object"
               },
               "type": "array"
+            },
+            "panels_returned": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "panels_total": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "summary_hints": {
               "items": {
@@ -143,6 +84,23 @@
             "time_range": {
               "default": "",
               "type": "string"
+            },
+            "truncated": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "required": [

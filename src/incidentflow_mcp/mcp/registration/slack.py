@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
 from incidentflow_mcp.mcp.errors import structured_guard_error
+from incidentflow_mcp.mcp.input_types import SlackThreadMode
 from incidentflow_mcp.mcp.services.memory_context import MemoryContextService, spawn_background_task
 from incidentflow_mcp.mcp.services.slack_access import slack_tool_error
 from incidentflow_mcp.platform_api.slack_client import PlatformSlackAPIError, PlatformSlackClient
@@ -80,11 +81,11 @@ def register_slack_tools(
     @ctx.mcp.tool(**ctx.metadata("slack_alerts_list"))
     async def slack_alerts_list(
         channel: str | None = None,
-        limit: int | None = None,
+        limit: Annotated[int | None, Field(ge=1, le=200)] = None,
         include_raw: bool = False,
         include_threads: bool = False,
-        thread_mode: str = "none",
-        max_thread_replies: int = 20,
+        thread_mode: SlackThreadMode = "none",
+        max_thread_replies: Annotated[int, Field(ge=0, le=200)] = 20,
         include_system_messages: bool = False,
         deduplicate: bool = True,
         workspace_id: str | None = None,

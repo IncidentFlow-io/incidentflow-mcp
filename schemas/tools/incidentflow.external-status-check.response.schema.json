@@ -14,7 +14,7 @@
         {
           "oneOf": [
             {
-              "additionalProperties": true,
+              "additionalProperties": false,
               "properties": {
                 "job_id": {
                   "type": "string"
@@ -55,7 +55,7 @@
               "type": "object"
             },
             {
-              "additionalProperties": true,
+              "additionalProperties": false,
               "properties": {
                 "check_status": {
                   "enum": [
@@ -83,6 +83,26 @@
                 "mode": {
                   "const": "completed"
                 },
+                "persistence": {
+                  "type": [
+                    "object",
+                    "array",
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "provenance": {
+                  "type": [
+                    "object",
+                    "array",
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "providers": {
                   "type": "array"
                 }
@@ -95,8 +115,24 @@
               "type": "object"
             },
             {
-              "additionalProperties": true,
+              "additionalProperties": false,
               "properties": {
+                "artifact_refs": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "error": {
+                  "type": [
+                    "object",
+                    "array",
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
                 "job_id": {
                   "type": "string"
                 },
@@ -126,13 +162,28 @@
                 "result": {
                   "type": [
                     "object",
+                    "array",
+                    "string",
+                    "number",
+                    "boolean",
+                    "null"
+                  ]
+                },
+                "updated_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "usage": {
+                  "type": [
+                    "object",
                     "null"
                   ]
                 }
               },
               "required": [
                 "mode",
-                "job_id",
                 "job_status"
               ],
               "type": "object"

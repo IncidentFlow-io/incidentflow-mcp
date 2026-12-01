@@ -25,6 +25,7 @@ class RateLimitPolicy:
     expensive_tool_limit_per_min: int
     concurrency_limit: int
     timeout_seconds: int
+    concurrency_queue_timeout_seconds: float = 0.0
 
 
 class PolicyResolver(Protocol):
@@ -69,6 +70,7 @@ class DefaultPolicyResolver:
             expensive_tool_limit_per_min=settings.expensive_tool_limit_per_min,
             concurrency_limit=max(1, settings.tool_concurrency_authenticated),
             timeout_seconds=settings.tool_timeout_seconds,
+            concurrency_queue_timeout_seconds=settings.tool_concurrency_queue_timeout_seconds,
         )
         self._authenticated_policy = RateLimitPolicy(
             name="default_authenticated",
@@ -78,6 +80,7 @@ class DefaultPolicyResolver:
             expensive_tool_limit_per_min=settings.expensive_tool_limit_per_min,
             concurrency_limit=settings.tool_concurrency_authenticated,
             timeout_seconds=settings.tool_timeout_seconds,
+            concurrency_queue_timeout_seconds=settings.tool_concurrency_queue_timeout_seconds,
         )
 
     def resolve(self, identity: ResolvedIdentity) -> RateLimitPolicy:

@@ -12,9 +12,21 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
-          "description": "`knowledge_get` \u2014 platform passthrough, known fields declared.",
+          "additionalProperties": false,
+          "description": "`knowledge_get` \u2014 found / not_found / ambiguous (``matches``).",
           "properties": {
+            "extensions": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "found": {
               "anyOf": [
                 {
@@ -26,10 +38,18 @@
               ],
               "default": null
             },
-            "id": {
+            "matches": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "result": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "additionalProperties": true,
+                  "type": "object"
                 },
                 {
                   "type": "null"
@@ -37,20 +57,14 @@
               ],
               "default": null
             },
-            "title": {
+            "status": {
               "anyOf": [
                 {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "default": null
-            },
-            "type": {
-              "anyOf": [
-                {
+                  "enum": [
+                    "found",
+                    "not_found",
+                    "ambiguous"
+                  ],
                   "type": "string"
                 },
                 {

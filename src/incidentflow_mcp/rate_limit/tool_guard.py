@@ -162,6 +162,7 @@ class ToolInvocationGuard:
             policy_name=policy.name,
             acquire=acquire,
             release=release,
+            queue_timeout_seconds=policy.concurrency_queue_timeout_seconds,
         )
         # The HTTP stream gets a short grace period on top of the tool deadline,
         # so the tool's own TIMEOUT envelope normally wins.

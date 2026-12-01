@@ -224,7 +224,7 @@ async def test_incidentflow_capabilities_returns_canonical_inventory() -> None:
     assert "incidentflow_integrations_status" not in returned_names
 
     knowledge_tools = categories["knowledge"]["tools"]
-    write_tools = [tool for tool in knowledge_tools if tool["write_memory_only"]]
+    write_tools = [tool for tool in knowledge_tools if tool.get("write_memory_only")]
     assert [tool["canonical_name"] for tool in write_tools] == ["knowledge_upsert"]
     assert write_tools[0]["read_only"] is False
     assert all("description" not in tool for tool in knowledge_tools)
@@ -240,6 +240,30 @@ async def test_incidentflow_capabilities_returns_canonical_inventory() -> None:
     full_payload = _payload(full_result)
     assert [category["id"] for category in full_payload["categories"]] == ["knowledge"]
     assert "description" in full_payload["categories"][0]["tools"][0]
+    assert "input_schema_id" in full_payload["categories"][0]["tools"][0]
+
+
+@pytest.mark.asyncio
+async def test_incidentflow_capabilities_compact_is_compact() -> None:
+    """Audit: compact returned ~23 KB; it must stay a small inventory."""
+    import json
+
+    tool_manager = create_mcp_server()._tool_manager
+    compact = _payload(await tool_manager.call_tool("incidentflow_capabilities", {}))
+    full = _payload(
+        await tool_manager.call_tool("incidentflow_capabilities", {"response_mode": "full"})
+    )
+    compact_bytes = len(json.dumps(compact, separators=(",", ":")))
+    full_bytes = len(json.dumps(full, separators=(",", ":")))
+
+    assert compact_bytes < 8_000, compact_bytes
+    assert compact_bytes * 3 < full_bytes
+    tool = compact["categories"][0]["tools"][0]
+    assert "input_schema_id" not in tool and "description" not in tool
+    assert compact["schema_ids"]["output"] == "incidentflow.{tool}.response"
+    assert {t["canonical_name"] for c in compact["categories"] for t in c["tools"]} == {
+        t["canonical_name"] for c in full["categories"] for t in c["tools"]
+    }
 
 
 def test_knowledge_tool_schemas_do_not_expose_workspace_id() -> None:

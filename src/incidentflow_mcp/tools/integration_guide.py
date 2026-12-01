@@ -138,6 +138,18 @@ class UnsafeIntegrationGuideTemplateError(ValueError):
     """Raised when a stale guide attempts to expose a raw registration token."""
 
 
+class MethodOption(BaseModel):
+    """One installation path the user can choose (Kubernetes: CLI or Helm)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    method: str
+    title: str
+    best_for: str
+    automates: str
+    recommended: bool = False
+
+
 class IntegrationGuideOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -152,6 +164,8 @@ class IntegrationGuideOutput(BaseModel):
     requirements: list[Requirement] = Field(default_factory=list)
     missing_inputs: list[str] = Field(default_factory=list)
     next_action: dict[str, str] | None = None
+    # Installation paths to choose from when `method` was not given (Kubernetes).
+    method_options: list[MethodOption] = Field(default_factory=list)
     steps: list[GuideStep] = Field(default_factory=list)
     verification: list[VerificationCheck] = Field(default_factory=list)
     sources: list[GuideSource] = Field(min_length=1)
@@ -247,8 +261,35 @@ def _satisfied(ctx: Mapping[str, Any], key: str) -> bool:
 
 
 def _helm_install_completed(ctx: Mapping[str, Any]) -> bool:
-    """Only an explicit user-confirmed completion can unlock verification."""
-    return ctx.get("helm_install_completed") is True
+    """Only an explicit user-confirmed completion can unlock verification.
+
+    ``install_completed`` covers both paths; ``helm_install_completed`` is the
+    v1 name and is still accepted.
+    """
+    return ctx.get("install_completed") is True or ctx.get("helm_install_completed") is True
+
+
+_K8S_INSTALL_METHOD_OPTIONS = (
+    MethodOption(
+        method="cli",
+        title="IncidentFlow CLI",
+        best_for="First cluster, evaluation, manual onboarding",
+        automates=(
+            "Registration token, agent registration, credentials Secret, Helm release, "
+            "rollout and the connection check, after a reviewed --dry-run plan."
+        ),
+        recommended=True,
+    ),
+    MethodOption(
+        method="helm",
+        title="Helm or GitOps (Argo CD, Flux)",
+        best_for="Production clusters managed by Argo CD, Flux or a deployment pipeline",
+        automates=(
+            "Nothing implicit: you register the agent in the UI, create the bootstrap "
+            "Secret and pin the chart version yourself."
+        ),
+    ),
+)
 
 
 def _validate_cluster_identifier(ctx: dict[str, Any]) -> None:
@@ -281,8 +322,91 @@ def _command(
 
 
 class KubernetesGuideProvider(GuideProvider):
+    def _cli_install_steps(self, cluster: str, ctx: Mapping[str, Any]) -> list[GuideStep]:
+        """CLI path: the CLI issues the token, registers the agent and installs the chart."""
+        blocked: StepState = "blocked" if not cluster else "pending"
+        args = ["cluster", "install", "--name", cluster]
+        rendered = f"incidentflow cluster install \\\n  --name {shlex.quote(cluster)}"
+        context_name = str(ctx.get("kube_context") or "").strip()
+        if context_name:
+            args += ["--context", context_name]
+            rendered += f" \\\n  --context {shlex.quote(context_name)}"
+        namespaces = str(ctx.get("namespaces") or "").strip()
+        if namespaces:
+            args += ["--namespaces", namespaces]
+            rendered += f" \\\n  --namespaces {shlex.quote(namespaces)}"
+        dry_run = _command(
+            "incidentflow", [*args, "--dry-run"], rendered_shell=rendered + " \\\n  --dry-run"
+        )
+        install = _command("incidentflow", args, rendered_shell=rendered)
+        return [
+            GuideStep(
+                id="install_cli",
+                number=1,
+                title="Install the IncidentFlow CLI and sign in",
+                instruction=(
+                    "Install the CLI and run `incidentflow login`; it opens the browser to "
+                    "sign in. No token is pasted anywhere."
+                ),
+                state="current",
+                user_action_required=True,
+                completion_signal="cli_logged_in",
+                command=_command(
+                    "brew",
+                    ["install", "incidentflow-io/tap/incidentflow-cli"],
+                ),
+                command_template="brew install incidentflow-io/tap/incidentflow-cli",
+            ),
+            GuideStep(
+                id="review_install_plan",
+                number=2,
+                title="Review the install plan",
+                instruction=(
+                    "Run the install with --dry-run and check the Kubernetes context, API "
+                    "server, allowed namespaces and resource list in the plan. Add --context "
+                    "and --namespaces if the defaults are wrong."
+                ),
+                state=blocked,
+                user_action_required=True,
+                completion_signal="install_plan_reviewed",
+                inputs=["cluster_identifier"],
+                command=dry_run if cluster else None,
+                command_template=dry_run.rendered_shell if cluster else None,
+            ),
+            GuideStep(
+                id="install_with_cli",
+                number=3,
+                title="Install with the CLI",
+                instruction=(
+                    "Run the same command without --dry-run and confirm the plan. The CLI "
+                    "registers the agent, stores the one-time token only in the cluster "
+                    "Secret, installs the Helm chart and waits for the first heartbeat."
+                ),
+                state=blocked,
+                user_action_required=True,
+                completion_signal="agent_heartbeat_received",
+                command=install if cluster else None,
+                command_template=install.rendered_shell if cluster else None,
+                requires_confirmation=True,
+            ),
+            GuideStep(
+                id="verify_connection",
+                number=4,
+                title="Verify connection",
+                instruction=(
+                    "After the CLI reports the first heartbeat, select Verify or tell the "
+                    "assistant that installation is complete. Only then may it run "
+                    "k8s_connection_health for this exact cluster identifier."
+                ),
+                state=blocked,
+                user_action_required=False,
+                completion_signal="k8s_agent_status_healthy",
+            ),
+        ]
+
     integration = "kubernetes"
-    allowed_methods = ("helm",)
+    allowed_methods = ("cli", "helm")
+    # Upgrades, configuration and uninstall act on the Helm release either way.
     default_method = "helm"
     verification_tool = "k8s_connection_health"
     display_name = "Kubernetes"
@@ -308,10 +432,11 @@ class KubernetesGuideProvider(GuideProvider):
         if goal == "verify":
             reqs.append(
                 Requirement(
+                    # v1 name kept for compatibility; it covers the CLI path as well.
                     name="helm_install_completed",
                     description=(
-                        "The user has selected Verify or confirmed that the Helm installation "
-                        "finished for this cluster."
+                        "The user has selected Verify or confirmed that the installation "
+                        "(CLI or Helm) finished for this cluster."
                     ),
                     required=True,
                     satisfied=_helm_install_completed(ctx),
@@ -339,7 +464,9 @@ class KubernetesGuideProvider(GuideProvider):
                     ),
                     Requirement(
                         name="supported_kubernetes_version",
-                        description="A supported Kubernetes version for the IncidentFlow Agent chart.",
+                        description=(
+                            "A supported Kubernetes version for the IncidentFlow Agent chart."
+                        ),
                         required=True,
                         satisfied=None,
                     ),
@@ -369,6 +496,8 @@ class KubernetesGuideProvider(GuideProvider):
     def steps(self, goal: str, method: str | None, ctx: Mapping[str, Any]) -> list[GuideStep]:
         ns = str(ctx.get("namespace") or "incidentflow-agent")
         cluster = str(ctx.get("cluster_identifier") or "")
+        if goal == "install" and method == "cli":
+            return self._cli_install_steps(cluster, ctx)
         if goal == "install":
             install_command = None
             if cluster:
@@ -771,7 +900,10 @@ async def integration_guide(
     if integration == "kubernetes":
         _validate_cluster_identifier(ctx)
 
+    choose_install_method = integration == "kubernetes" and goal == "install" and method is None
     resolved_method, warnings = provider.resolve_method(method)
+    if choose_install_method:
+        resolved_method = None
     requirements = provider.requirements(goal, ctx)
     steps = provider.steps(goal, resolved_method, ctx)
     verification = provider.verification(goal)
@@ -780,7 +912,14 @@ async def integration_guide(
     # A new-install conversation starts with one question only. Rendering the
     # remaining flow before the target is known can invite a status check
     # against an unrelated connected cluster.
-    if integration == "kubernetes" and goal == "install" and "cluster_identifier" in missing_inputs:
+    if choose_install_method:
+        # Installing an agent is an explicit choice between the CLI and Helm.
+        missing_inputs = ["method", *missing_inputs]
+    if (
+        integration == "kubernetes"
+        and goal == "install"
+        and ("cluster_identifier" in missing_inputs or choose_install_method)
+    ):
         steps = []
 
     limit = 6 if response_mode == "full" else 3
@@ -829,40 +968,76 @@ async def integration_guide(
     next_action = None
     if missing_inputs:
         field = missing_inputs[0]
-        prompt = (
-            "What cluster identifier should appear in IncidentFlow?\nExample: production-eu1"
-            if field == "cluster_identifier"
-            else f"Provide the required value for {field}."
-        )
-        next_action = {"type": "collect_input", "field": field, "prompt": prompt}
+        if field == "method":
+            next_action = {
+                "type": "choose_method",
+                "field": "method",
+                "prompt": (
+                    "Install the agent with the IncidentFlow CLI (quick start, automates "
+                    "registration) or with Helm/GitOps (production, pinned chart)? "
+                    "Pass method='cli' or method='helm'."
+                ),
+            }
+        else:
+            prompt = (
+                "What cluster identifier should appear in IncidentFlow?\nExample: production-eu1"
+                if field == "cluster_identifier"
+                else f"Provide the required value for {field}."
+            )
+            next_action = {"type": "collect_input", "field": field, "prompt": prompt}
 
     security_notes = [
-        "Never place credentials or one-time registration tokens in chat, Git, logs, tickets, documentation, or Qdrant.",
-        "Integration guides contain only safe command templates and references to server-side credential storage.",
+        "Never place credentials or one-time registration tokens in chat, Git, logs, "
+        "tickets, documentation, or Qdrant.",
+        "Integration guides contain only safe command templates and references to "
+        "server-side credential storage.",
     ]
     if integration == "kubernetes":
         security_notes.extend(
             [
                 "The Kubernetes registration token is one-time and expires after 24 hours.",
-                "Helm receives only registrationTokenSecretName; the raw registration token never enters Helm values or release history.",
-                "The Agent is granted read-only Kubernetes permissions and no workload mutation, exec, port-forward, or Secret-read access.",
+                "Helm (directly or through the CLI) receives only "
+                "registrationTokenSecretName; the raw registration token never enters "
+                "Helm values or release history.",
+                "The Agent is granted read-only Kubernetes permissions and no workload "
+                "mutation, exec, port-forward, or Secret-read access.",
             ]
         )
 
     if integration == "kubernetes" and goal == "install":
         cluster = str(ctx.get("cluster_identifier") or "")
-        summary = (
-            "Я помогу подключить новый Kubernetes cluster через Helm с read-only RBAC.\n"
-            "Какой `cluster identifier` использовать? Например: `production-eu1`."
-            if not cluster
-            else (
+        if choose_install_method:
+            summary = (
+                "Я помогу подключить новый Kubernetes cluster с read-only RBAC.\n"
+                "Как ставим агент?\n"
+                "• CLI (`incidentflow cluster install`) — быстрый старт: сам создаёт токен, "
+                "регистрирует агент и ставит Helm chart.\n"
+                "• Helm / GitOps — для production: регистрация в UI, bootstrap Secret и "
+                "закреплённая версия chart."
+            )
+        elif not cluster:
+            summary = (
+                f"Я помогу подключить новый Kubernetes cluster через "
+                f"{'CLI' if resolved_method == 'cli' else 'Helm'} с read-only RBAC.\n"
+                "Какой `cluster identifier` использовать? Например: `production-eu1`."
+            )
+        elif resolved_method == "cli":
+            summary = (
+                "1. Установи CLI и выполни `incidentflow login`.\n"
+                f"2. Выполни `incidentflow cluster install --name {cluster} --dry-run` "
+                "и проверь план.\n"
+                "3. Запусти ту же команду без `--dry-run`: CLI зарегистрирует агент, "
+                "поставит chart и дождётся heartbeat.\n"
+                f"4. Напиши «готово», и я проверю именно `{cluster}` через `k8s_connection_health`."
+            )
+        else:
+            summary = (
                 "1. В IncidentFlow открой Kubernetes Agents → Install Agent.\n"
                 f"2. Создай Agent с identifier `{cluster}`.\n"
                 "3. Создай одноразовый token и выполни защищённый `Run first` из UI.\n"
                 "4. Выполни Helm command.\n"
                 f"5. Напиши «готово», и я проверю именно `{cluster}` через `k8s_connection_health`."
             )
-        )
     else:
         summary = provider.summary(goal, resolved_method)
 
@@ -875,6 +1050,7 @@ async def integration_guide(
         requirements=requirements,
         missing_inputs=missing_inputs,
         next_action=next_action,
+        method_options=list(_K8S_INSTALL_METHOD_OPTIONS) if choose_install_method else [],
         steps=steps,
         verification=verification,
         sources=sources,
@@ -933,6 +1109,15 @@ def route_integration_question(question: str) -> tuple[Integration, Goal]:
     return integration, "configure"
 
 
+def _method_from_question(question: str) -> str | None:
+    """An installation method the user named; otherwise the guide asks them to choose."""
+    if "helm" in question or "gitops" in question or "argo" in question or "flux" in question:
+        return "helm"
+    if re.search(r"\bcli\b", question) or "incidentflow cluster install" in question:
+        return "cli"
+    return None
+
+
 async def guide_me(
     settings: Settings,
     *,
@@ -958,7 +1143,9 @@ async def guide_me(
         settings,
         integration=integration,
         goal=goal,
-        method="helm" if integration == "kubernetes" and goal == "install" else None,
+        method=_method_from_question(normalized_question)
+        if integration == "kubernetes" and goal == "install"
+        else None,
         context=context,
         response_mode=response_mode,
     )

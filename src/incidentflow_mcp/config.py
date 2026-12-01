@@ -391,6 +391,16 @@ class Settings(BaseSettings):
         ),
     )
 
+    mcp_k8s_legacy_nested_data: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("MCP_K8S_LEGACY_NESTED_DATA"),
+        description=(
+            "Kubernetes tool results carry their resource fields (namespaces, pods, "
+            "events, ...) at the top level of `data`. While true, the v1 nested copy "
+            "`data.data` is also returned (deprecated; scheduled for removal in v2)."
+        ),
+    )
+
     def strict_output_validation_enabled(self) -> bool:
         """Whether runtime output-contract validation is active."""
         if self.mcp_strict_output_validation is not None:
@@ -446,6 +456,16 @@ class Settings(BaseSettings):
         default=2,
         validation_alias=AliasChoices("TOOL_CONCURRENCY_AUTHENTICATED", "TOOL_CONCURRENCY_FREE"),
         description="Max concurrent tool executions for authenticated identities",
+    )
+    tool_concurrency_queue_timeout_seconds: float = Field(
+        default=5.0,
+        ge=0.0,
+        le=30.0,
+        description=(
+            "How long a tool call waits for a free concurrency slot before it is "
+            "rejected with RATE_LIMITED/concurrency_limit (0 = reject immediately). "
+            "Capped at half of the tool deadline."
+        ),
     )
     tool_timeout_seconds: int = Field(
         default=30,

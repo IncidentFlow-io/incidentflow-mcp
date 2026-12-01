@@ -585,7 +585,9 @@ async def test_slack_alerts_list_rejects_zero_limit_before_slack_access(
     envelope = result.structuredContent
     assert envelope["status"] == "error"
     assert envelope["error"]["code"] == "INVALID_ARGUMENT"
-    assert envelope["error"]["message"] == "limit must be between 1 and 200"
+    # The bound is published in inputSchema and enforced before the handler runs.
+    assert "limit" in envelope["error"]["message"]
+    assert "greater than or equal to 1" in envelope["error"]["message"]
 
 
 # ──────────────────────────────────────────────

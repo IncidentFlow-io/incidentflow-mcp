@@ -63,6 +63,26 @@ def _ensure_markdown_tag(tags: list[str] | None) -> list[str]:
     return ordered
 
 
+def knowledge_ids(
+    *, document_id: str | None, ui_id: str | None, point_id: str | None
+) -> dict[str, str | None]:
+    """The one knowledge id contract shared with knowledge_get and both searches.
+
+    ``document_id`` is canonical (the stable id passed to knowledge_upsert and
+    accepted by knowledge_get); ``knowledge_id`` is its v1 alias. ``ui_id`` is
+    the web UI entry UUID (``entry_id`` is its v1 alias); ``point_id`` is the
+    vector point id. ``id`` stays as the v1 name of ``document_id``.
+    """
+
+    return {
+        "document_id": document_id,
+        "knowledge_id": document_id,
+        "ui_id": ui_id,
+        "entry_id": ui_id,
+        "point_id": point_id,
+    }
+
+
 async def _upsert_doc(
     settings: Settings,
     *,
@@ -110,7 +130,7 @@ async def _upsert_doc(
                 "validated": bool(result.get("validated")),
                 "type": doc_type,
                 "id": external_id,
-                "point_id": None,
+                **knowledge_ids(document_id=external_id, ui_id=None, point_id=None),
                 "would_write": result.get("would_write"),
             }
         return {
@@ -121,7 +141,11 @@ async def _upsert_doc(
             "operation": result.get("operation"),
             "created": result.get("created"),
             "updated": result.get("updated"),
-            "point_id": result.get("point_id"),
+            **knowledge_ids(
+                document_id=str(result.get("document_id") or external_id),
+                ui_id=result.get("entry_id"),
+                point_id=result.get("point_id"),
+            ),
             "text_hash": result.get("text_hash"),
         }
     except (httpx.HTTPError, ValueError):

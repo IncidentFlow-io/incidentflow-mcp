@@ -1,54 +1,4 @@
 {
-  "$defs": {
-    "ExtractedQueryItem": {
-      "properties": {
-        "datasource_uid": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "expr": {
-          "type": "string"
-        },
-        "panel_id": {
-          "anyOf": [
-            {
-              "type": "integer"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        },
-        "panel_title": {
-          "default": "",
-          "type": "string"
-        },
-        "ref_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "expr"
-      ],
-      "type": "object"
-    }
-  },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.grafana-get-dashboard.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -62,8 +12,33 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
+          "additionalProperties": false,
+          "description": "`grafana_get_dashboard`.",
           "properties": {
+            "dashboard": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "extensions": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "folder": {
               "anyOf": [
                 {
@@ -75,13 +50,48 @@
               ],
               "default": null
             },
+            "meta": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "panel_queries": {
               "anyOf": [
                 {
                   "items": {
-                    "$ref": "#/$defs/ExtractedQueryItem"
+                    "additionalProperties": true,
+                    "type": "object"
                   },
                   "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "panel_queries_returned": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "panel_queries_total": {
+              "anyOf": [
+                {
+                  "type": "integer"
                 },
                 {
                   "type": "null"
@@ -93,9 +103,26 @@
               "default": "",
               "type": "string"
             },
+            "truncated": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "uid": {
               "default": "",
               "type": "string"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "type": "object"

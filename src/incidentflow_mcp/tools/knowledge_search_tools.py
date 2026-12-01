@@ -174,6 +174,53 @@ class PlatformAPIKnowledgeClient:
                 return payload  # type: ignore[return-value]
 
 
+def normalize_knowledge_ids(item: Any) -> Any:
+    """Give a workspace knowledge item the one v1 id contract, whatever platform sent.
+
+    ``document_id`` is canonical; ``knowledge_id`` always equals it; ``ui_id`` is
+    the web UI entry UUID and ``entry_id`` always equals it. Older platform-api
+    builds sent ``knowledge_id`` empty or null and no ``ui_id`` in search results.
+    """
+
+    if not isinstance(item, dict) or item.get("sourceScope") == "public":
+        return item
+    metadata = item.get("metadata")
+    if not isinstance(metadata, dict):
+        return item
+    document_id = (
+        metadata.get("document_id") or metadata.get("knowledge_id") or metadata.get("incident_id")
+    ) or None
+    ui_id = metadata.get("ui_id") or metadata.get("entry_id") or None
+    metadata.update(
+        {
+            "document_id": document_id,
+            "knowledge_id": document_id,
+            "ui_id": ui_id,
+            "entry_id": ui_id,
+            "point_id": metadata.get("point_id") or None,
+        }
+    )
+    return item
+
+
+def _normalize_search_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    for key in ("workspaceResults", "workspace_results", "results"):
+        items = payload.get(key)
+        if isinstance(items, list):
+            for item in items:
+                normalize_knowledge_ids(item)
+    return payload
+
+
+def _normalize_get_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    normalize_knowledge_ids(payload.get("result"))
+    matches = payload.get("matches")
+    if isinstance(matches, list):
+        for item in matches:
+            normalize_knowledge_ids(item)
+    return payload
+
+
 async def incidentflow_knowledge_search(
     settings: Settings,
     *,
@@ -188,7 +235,7 @@ async def incidentflow_knowledge_search(
 ) -> dict[str, Any]:
     client = PlatformAPIKnowledgeClient(settings)
     try:
-        return await client.search(
+        payload = await client.search(
             workspace_id=workspace_id,
             query=query,
             scope=scope,
@@ -198,6 +245,7 @@ async def incidentflow_knowledge_search(
             response_mode=response_mode,
             limit=limit,
         )
+        return _normalize_search_payload(payload)
     except httpx.HTTPStatusError as exc:
         logger.warning("knowledge search failed status=%s", exc.response.status_code)
         raise KnowledgeSearchAPIError(
@@ -284,13 +332,14 @@ async def knowledge_get(
 ) -> dict[str, Any]:
     client = PlatformAPIKnowledgeClient(settings)
     try:
-        return await client.get(
+        payload = await client.get(
             workspace_id=workspace_id,
             id=id,
             id_type=id_type,
             document_type=document_type,
             response_mode=response_mode,
         )
+        return _normalize_get_payload(payload)
     except httpx.HTTPStatusError as exc:
         logger.warning("knowledge get failed status=%s", exc.response.status_code)
         raise KnowledgeSearchAPIError(

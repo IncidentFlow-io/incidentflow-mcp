@@ -506,3 +506,15 @@ async def test_argocd_tool_returns_standard_not_connected_response(
     details = envelope["error"]["details"]
     assert details["integration"] == "argocd"
     assert details["status"] == "not_connected"
+
+
+def test_status_cache_can_be_invalidated_per_workspace() -> None:
+    """Audit item 6: a live Argo CD read drops the workspace's cached statuses."""
+    from incidentflow_mcp.integrations import IntegrationStatusService
+
+    IntegrationStatusService._status_cache["ws-a"] = (float("inf"), {})
+    IntegrationStatusService._status_cache["ws-b"] = (float("inf"), {})
+    IntegrationStatusService.invalidate_workspace("ws-a")
+    IntegrationStatusService.invalidate_workspace(None)
+    assert set(IntegrationStatusService._status_cache) == {"ws-b"}
+    IntegrationStatusService.clear_cache()

@@ -26,6 +26,17 @@
               ],
               "default": null
             },
+            "document_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "dry_run": {
               "anyOf": [
                 {
@@ -37,7 +48,29 @@
               ],
               "default": null
             },
+            "entry_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "knowledge_id": {
               "anyOf": [
                 {
                   "type": "string"
@@ -97,6 +130,17 @@
             },
             "type": {
               "type": "string"
+            },
+            "ui_id": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "updated": {
               "anyOf": [

@@ -86,6 +86,7 @@ def register_grafana_tools(
             payload.pop("panel_queries", None)
         elif response_mode == "compact":
             grafana_tools.limit_panel_queries_to_returned_panels(payload)
+            grafana_tools.dedupe_panel_query_expressions(payload)
         return payload
 
     @ctx.mcp.tool(**ctx.metadata("grafana_metrics_query"))
@@ -186,10 +187,11 @@ def register_grafana_tools(
         panel_id: Annotated[
             int,
             Field(
+                ge=1,
                 description=(
                     "Grafana panel id of one timeseries panel. Find it with "
                     "grafana_get_dashboard when unknown."
-                )
+                ),
             ),
         ],
         start: str = "now-1h",

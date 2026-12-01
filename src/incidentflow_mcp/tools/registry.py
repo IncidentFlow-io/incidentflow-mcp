@@ -925,7 +925,7 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "type": "string",
                     "description": "Drop log lines containing this text.",
                 },
-                "since_minutes": {"type": "integer", "minimum": 1},
+                "since_minutes": {"type": "integer", "minimum": 1, "maximum": 10080},
                 "compact": {
                     "type": "boolean",
                     "default": True,
@@ -1895,7 +1895,7 @@ _TOOL_SPECS.extend(
                 "properties": {
                     "document_type": {
                         "type": "string",
-                        "enum": ["knowledge", "incident", "rca", "postmortem", "runbook"],
+                        "enum": ["incident", "rca", "postmortem", "runbook", "knowledge"],
                         "description": "Kind of private knowledge document to save.",
                     },
                     "title": {"type": "string"},
@@ -1915,7 +1915,7 @@ _TOOL_SPECS.extend(
                     "namespace": {"type": "string", "description": "Optional namespace."},
                     "severity": {
                         "type": "string",
-                        "enum": ["critical", "high", "medium", "low", "info"],
+                        "enum": ["critical", "high", "medium", "low", "info", "warning"],
                     },
                     "status": {
                         "type": "string",

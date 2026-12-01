@@ -179,6 +179,35 @@
       ],
       "type": "object"
     },
+    "MethodOption": {
+      "additionalProperties": false,
+      "description": "One installation path the user can choose (Kubernetes: CLI or Helm).",
+      "properties": {
+        "automates": {
+          "type": "string"
+        },
+        "best_for": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "recommended": {
+          "default": false,
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "method",
+        "title",
+        "best_for",
+        "automates"
+      ],
+      "type": "object"
+    },
     "Requirement": {
       "additionalProperties": false,
       "properties": {
@@ -322,6 +351,12 @@
                 }
               ],
               "default": null
+            },
+            "method_options": {
+              "items": {
+                "$ref": "#/$defs/MethodOption"
+              },
+              "type": "array"
             },
             "missing_inputs": {
               "items": {

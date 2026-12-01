@@ -1,18 +1,4 @@
 {
-  "$defs": {
-    "PanelViewDataPoint": {
-      "additionalProperties": true,
-      "properties": {
-        "timestamp": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "timestamp"
-      ],
-      "type": "object"
-    }
-  },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.grafana-get-panel-view.response.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
@@ -26,7 +12,8 @@
     "data": {
       "anyOf": [
         {
-          "additionalProperties": true,
+          "additionalProperties": false,
+          "description": "`grafana_get_panel_view` \u2014 the GrafanaPanelView contract owned by platform-api.",
           "properties": {
             "annotations": {
               "items": {
@@ -41,9 +28,22 @@
             },
             "data": {
               "items": {
-                "$ref": "#/$defs/PanelViewDataPoint"
+                "additionalProperties": true,
+                "type": "object"
               },
               "type": "array"
+            },
+            "extensions": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "links": {
               "additionalProperties": {
@@ -55,12 +55,68 @@
               "additionalProperties": true,
               "type": "object"
             },
+            "query": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "samples_returned": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "samples_total": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "series": {
               "items": {
                 "additionalProperties": true,
                 "type": "object"
               },
               "type": "array"
+            },
+            "series_returned": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "series_total": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "source": {
               "additionalProperties": true,
@@ -69,6 +125,17 @@
             "timeRange": {
               "additionalProperties": true,
               "type": "object"
+            },
+            "truncated": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
             },
             "variables": {
               "additionalProperties": {

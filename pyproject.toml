@@ -58,6 +58,11 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "RUF"]
 
+[tool.ruff.lint.per-file-ignores]
+# Russian-language user guidance: Cyrillic letters are intended, not confusables.
+"src/incidentflow_mcp/tools/integration_guide.py" = ["RUF001"]
+"tests/test_integration_guide.py" = ["RUF001"]
+
 [dependency-groups]
 dev = [
     "httpx>=0.28.1",

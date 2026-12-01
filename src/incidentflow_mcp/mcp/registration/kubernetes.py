@@ -14,8 +14,9 @@ from incidentflow_mcp.config import Settings
 from incidentflow_mcp.integrations import ResolvedIntegrationContext, attach_integration_context
 from incidentflow_mcp.mcp.compatibility.fastmcp_contracts import nested_kubernetes_failure
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
+from incidentflow_mcp.mcp.errors import is_tool_error, tool_error
 from incidentflow_mcp.mcp.errors import structured_guard_error as _structured_guard_error
-from incidentflow_mcp.mcp.errors import tool_error
+from incidentflow_mcp.mcp.input_types import LogLevel
 from incidentflow_mcp.mcp.services import kubernetes_analysis as analysis
 from incidentflow_mcp.mcp.services import kubernetes_commands as commands
 from incidentflow_mcp.mcp.services.memory_context import MemoryContextService
@@ -51,7 +52,6 @@ _k8s_failed_response = commands._k8s_failed_response
 _resolve_k8s_cluster_id = commands._resolve_k8s_cluster_id
 _select_k8s_cluster_summary = commands._select_k8s_cluster_summary
 _send_k8s_command = commands._send_k8s_command
-_k8s_agent_status_payload = commands._k8s_agent_status_payload
 _k8s_connection_health_payload = commands._k8s_connection_health_payload
 _k8s_cluster_overview_payload = commands._k8s_cluster_overview_payload
 _k8s_rbac_check_payload = commands._k8s_rbac_check_payload
@@ -222,29 +222,39 @@ def register_kubernetes_tools(
         if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
             cluster_id = cluster_id or guard.resource_id
         client = PlatformAPIAgentCommandsClient(settings)
-        payload = _with_integration_context(
-            await _k8s_connection_health_payload(
-                client=client,
-                bearer_token=current_bearer_token(),
-                cluster_id=cluster_id,
-                environment=environment,
-                cluster_name=cluster_name,
-                timeout_seconds=timeout_seconds,
-            ),
-            guard if isinstance(guard, ResolvedIntegrationContext) else None,
-            settings,
+        raw = await _k8s_connection_health_payload(
+            client=client,
+            bearer_token=current_bearer_token(),
+            cluster_id=cluster_id,
+            environment=environment,
+            cluster_name=cluster_name,
+            timeout_seconds=timeout_seconds,
         )
+        probes = commands.pop_internal_probes(raw)
+        integration = guard if isinstance(guard, ResolvedIntegrationContext) else None
+        payload = _with_integration_context(raw, integration, settings)
         # Optional sections replace the former k8s_agent_status and k8s_rbac_check tools.
-        selector: _ClusterSelector = {
-            "environment": environment,
-            "cluster_name": cluster_name,
-            "cluster_id": payload.get("cluster_id") or cluster_id,
-            "timeout_seconds": timeout_seconds,
-        }
+        # Both are derived from the lookups and probes this call already made, so they
+        # add no extra platform/agent round trips.
+        if is_tool_error(raw):
+            return payload
         if include_agent_status:
-            payload["agent"] = await k8s_agent_status(**selector)
+            payload["agent"] = _with_integration_context(
+                commands.agent_status_from_health(raw), integration, settings
+            )
         if include_rbac:
-            payload["rbac"] = await k8s_rbac_check(**selector)
+            if probes:
+                rbac = commands._rbac_payload_from_probes(probes)
+                rbac["cluster_id"] = payload.get("cluster_id") or cluster_id
+                payload["rbac"] = _with_integration_context(rbac, integration, settings)
+            else:
+                selector: _ClusterSelector = {
+                    "environment": environment,
+                    "cluster_name": cluster_name,
+                    "cluster_id": payload.get("cluster_id") or cluster_id,
+                    "timeout_seconds": timeout_seconds,
+                }
+                payload["rbac"] = await k8s_rbac_check(**selector)
         return payload
 
     async def k8s_cluster_overview(
@@ -343,6 +353,8 @@ def register_kubernetes_tools(
             cluster_id=resolved_cluster_id,
             namespace=namespace,
             timeout_seconds=timeout_seconds,
+            # The access check above already listed this namespace's pods.
+            prefetched_pods=namespace_check,
         )
         overview.update({"status": "connected", "cluster_id": resolved_cluster_id})
         return _with_integration_context(
@@ -380,31 +392,6 @@ def register_kubernetes_tools(
         payload["cluster_id"] = resolved_cluster_id
         return _with_integration_context(
             payload,
-            guard if isinstance(guard, ResolvedIntegrationContext) else None,
-            settings,
-        )
-
-    async def k8s_agent_status(
-        environment: str | None = None,
-        cluster_name: str | None = None,
-        cluster_id: str | None = None,
-        timeout_seconds: K8sTimeoutSeconds = 30,
-    ) -> dict[str, Any]:
-        guard = await resolve_tool_guard("k8s_connection_health")
-        if isinstance(guard, str):
-            return _structured_guard_error(guard)
-        if isinstance(guard, ResolvedIntegrationContext) and guard.source == "shared_dev":
-            cluster_id = cluster_id or guard.resource_id
-        _ = timeout_seconds
-        client = PlatformAPIAgentCommandsClient(settings)
-        return _with_integration_context(
-            await _k8s_agent_status_payload(
-                client=client,
-                bearer_token=current_bearer_token(),
-                cluster_id=cluster_id,
-                environment=environment,
-                cluster_name=cluster_name,
-            ),
             guard if isinstance(guard, ResolvedIntegrationContext) else None,
             settings,
         )
@@ -619,10 +606,10 @@ def register_kubernetes_tools(
         pod: str,
         container: str | None = None,
         tail_lines: Annotated[int, Field(ge=1, le=1000)] = 200,
-        level: str | None = None,
+        level: LogLevel | None = None,
         contains: str | None = None,
         exclude: str | None = None,
-        since_minutes: int | None = None,
+        since_minutes: Annotated[int | None, Field(ge=1, le=10080)] = None,
         compact: bool = True,
         json_parse: bool = False,
         environment: str | None = None,

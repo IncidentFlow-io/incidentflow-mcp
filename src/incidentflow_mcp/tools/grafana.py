@@ -213,17 +213,51 @@ def _trim_samples(
     return compact_series, truncated
 
 
-def _series_with_data_first(series: list[Any]) -> list[Any]:
-    """Stable order that keeps series with samples ahead of empty ones.
+_EMPTY_SERIES_LABEL_LIMIT = 10
 
-    Trimming to ``max_series`` must not return only empty series while series
-    with data exist further down the upstream list.
+
+def _has_samples(item: Any) -> bool:
+    return isinstance(item, dict) and bool(item.get("samples"))
+
+
+def _drop_empty_series(target: dict[str, Any], series: list[Any]) -> list[Any]:
+    """Move series without samples out of ``series`` into a bounded summary.
+
+    Prometheus drops NaN steps (e.g. ``histogram_quantile`` or a rate ratio over
+    idle labels), so a range query can return a labelled series with no samples
+    at all. Returning those as ``{"samples": []}`` crowds out real data and reads
+    like a broken query; instead they are counted in ``empty_series`` with their
+    labels (first 10) and one warning explains why.
     """
 
-    def has_samples(item: Any) -> bool:
-        return isinstance(item, dict) and bool(item.get("samples"))
-
-    return sorted(series, key=lambda item: not has_samples(item))
+    with_data = [item for item in series if _has_samples(item)]
+    empty = [item for item in series if not _has_samples(item)]
+    target["series_with_samples"] = len(with_data)
+    if not empty:
+        return with_data
+    labels = [
+        item.get("metric") if isinstance(item, dict) else None
+        for item in empty[:_EMPTY_SERIES_LABEL_LIMIT]
+    ]
+    target["empty_series"] = {
+        "count": len(empty),
+        "labels": labels,
+        "labels_truncated": len(empty) > _EMPTY_SERIES_LABEL_LIMIT,
+    }
+    if with_data:
+        _append_warning(
+            target,
+            f"{len(empty)} series had no samples in the window (NaN or idle) and are "
+            "listed in empty_series instead of series.",
+        )
+    else:
+        target["no_data"] = True
+        _append_warning(
+            target,
+            "The query matched series but none had samples in the window (NaN or idle); "
+            "widen the range or check the expression.",
+        )
+    return with_data
 
 
 def _compact_query_payload(
@@ -235,13 +269,12 @@ def _compact_query_payload(
         return compact
 
     total_series = len(series)
-    bounded_series, samples_truncated = _trim_samples(
-        _series_with_data_first(series)[:max_series], max_points=max_points
-    )
+    with_data = _drop_empty_series(compact, series)
+    bounded_series, samples_truncated = _trim_samples(with_data[:max_series], max_points=max_points)
     compact["series"] = bounded_series
     compact["series_returned"] = len(bounded_series)
     compact["series_total"] = compact.get("series_total", total_series)
-    if total_series > max_series or samples_truncated:
+    if len(with_data) > max_series or samples_truncated:
         compact["truncated"] = True
         reason = f"Metric series trimmed to {max_series} series and {max_points} samples each."
         _append_warning(compact, reason)
@@ -307,12 +340,13 @@ def _compact_analyze_payload(
         panel_copy = dict(panel)
         series = panel_copy.get("series")
         if isinstance(series, list):
+            with_data = _drop_empty_series(panel_copy, series)
             panel_copy["series"], series_truncated = _trim_samples(
-                _series_with_data_first(series)[:max_series], max_points=max_points
+                with_data[:max_series], max_points=max_points
             )
             panel_copy["series_returned"] = len(panel_copy["series"])
             panel_copy["series_total"] = len(series)
-            truncated = truncated or len(series) > max_series or series_truncated
+            truncated = truncated or len(with_data) > max_series or series_truncated
         compact_panels.append(panel_copy)
 
     compact["panels"] = compact_panels
@@ -439,6 +473,41 @@ def _returned_panel_ids(panels: Any) -> set[int]:
         if isinstance(panel, dict) and isinstance(panel.get("id"), int):
             ids.add(panel["id"])
     return ids
+
+
+def dedupe_panel_query_expressions(payload: dict[str, Any]) -> None:
+    """Return each PromQL expression once (audit P3).
+
+    With ``include_queries`` the expressions are listed in ``panel_queries``; the
+    same text in every ``dashboard.panels[].targets[].expr`` is dropped and the
+    target keeps its ``refId`` to join on (panel id + refId). A target datasource
+    equal to the panel datasource is dropped too.
+    """
+
+    queries = payload.get("panel_queries")
+    dashboard = payload.get("dashboard")
+    if not isinstance(queries, list) or not isinstance(dashboard, dict):
+        return
+    listed = {
+        (query.get("panel_id"), query.get("ref_id"))
+        for query in queries
+        if isinstance(query, dict) and query.get("expr")
+    }
+    panels = dashboard.get("panels")
+    for panel in panels if isinstance(panels, list) else []:
+        if not isinstance(panel, dict) or not isinstance(panel.get("targets"), list):
+            continue
+        targets = []
+        for target in panel["targets"]:
+            if isinstance(target, dict):
+                target = dict(target)
+                if (panel.get("id"), target.get("refId")) in listed:
+                    target.pop("expr", None)
+                    target["expr_ref"] = "panel_queries"
+                if target.get("datasource") == panel.get("datasource"):
+                    target.pop("datasource", None)
+            targets.append(target)
+        panel["targets"] = targets
 
 
 def limit_panel_queries_to_returned_panels(payload: dict[str, Any]) -> None:

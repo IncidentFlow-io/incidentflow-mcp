@@ -13,11 +13,14 @@ from incidentflow_mcp.auth.principal import IncidentFlowPrincipal
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.integrations import IntegrationStatusService, integration_actions
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
+from incidentflow_mcp.mcp.input_types import ResponseMode
 from incidentflow_mcp.tools.categories import CAPABILITY_CATEGORIES, META_TOOL_NAMES
 from incidentflow_mcp.tools.contracts import (
     API_VERSION,
     CONTRACT_VERSION,
     DEPRECATED_API_VERSIONS,
+    ERROR_SCHEMA_ID,
+    SCHEMA_VERSION,
     SUPPORTED_API_VERSIONS,
     SUPPORTED_SCHEMA_VERSIONS,
     capability_schema_metadata,
@@ -40,6 +43,8 @@ def _checked_at() -> str:
 
 def _capability_tool_entry(spec: Any, *, response_mode: str) -> dict[str, Any]:
     read_only = bool(spec.annotations.get("readOnlyHint"))
+    if response_mode != "full":
+        return _compact_capability_tool_entry(spec, read_only=read_only)
     entry = {
         "canonical_name": spec.name,
         "title": spec.title,
@@ -54,15 +59,63 @@ def _capability_tool_entry(spec: Any, *, response_mode: str) -> dict[str, Any]:
         # Per-tool schema metadata (req #8): input/output/error schema ids + versions.
         **capability_schema_metadata(spec.name),
     }
-    if response_mode == "full":
-        entry["description"] = spec.description
-        entry["annotations"] = {
-            "readOnlyHint": read_only,
-            "openWorldHint": bool(spec.annotations.get("openWorldHint")),
-            "destructiveHint": bool(spec.annotations.get("destructiveHint")),
-            "idempotentHint": bool(spec.annotations.get("idempotentHint")),
-        }
+    entry["description"] = spec.description
+    entry["annotations"] = {
+        "readOnlyHint": read_only,
+        "openWorldHint": bool(spec.annotations.get("openWorldHint")),
+        "destructiveHint": bool(spec.annotations.get("destructiveHint")),
+        "idempotentHint": bool(spec.annotations.get("idempotentHint")),
+    }
     return entry
+
+
+def _compact_capability_tool_entry(spec: Any, *, read_only: bool) -> dict[str, Any]:
+    """Only what a client needs to pick a tool; flags appear only when they are true.
+
+    Schema ids follow one pattern (see the payload's ``schema_ids``), so they are
+    not repeated per tool; ``response_mode=full`` returns every field.
+    """
+
+    profile = side_effect_profile(spec)
+    entry: dict[str, Any] = {
+        "canonical_name": spec.name,
+        "title": spec.title,
+        "read_only": read_only,
+        "side_effects": profile["side_effects"],
+        "schema_mode": schema_mode_for(spec.name),
+    }
+    integration = getattr(spec, "required_integration", None)
+    if integration:
+        entry["required_integration"] = integration
+    if spec.name == "knowledge_upsert":
+        entry["write_memory_only"] = True
+    for flag in ("conditional_write", "mutates_customer_infrastructure"):
+        if profile.get(flag):
+            entry[flag] = True
+    if getattr(spec, "supports_shared_dev_fallback", False):
+        entry["supports_shared_dev_fallback"] = True
+    return entry
+
+
+_HOISTABLE_TOOL_FIELDS = ("required_integration", "side_effects", "supports_shared_dev_fallback")
+
+
+def _hoist_shared_tool_fields(category: dict[str, Any]) -> None:
+    """Move a field every tool in the category shares onto the category (compact only)."""
+
+    tools = category.get("tools") or []
+    if not tools:
+        return
+    for field in _HOISTABLE_TOOL_FIELDS:
+        values = {_json_key(tool.get(field)) for tool in tools}
+        if len(values) == 1 and field in tools[0]:
+            category[field] = tools[0][field]
+            for tool in tools:
+                tool.pop(field, None)
+
+
+def _json_key(value: Any) -> str:
+    return repr(value)
 
 
 def registered_tool_metric_rows() -> tuple[tuple[str, str, bool], ...]:
@@ -149,7 +202,7 @@ def _incidentflow_capabilities_payload(
             round(100.0 * strict_count / total_operational, 1) if total_operational else 0.0
         ),
     }
-    return {
+    payload: dict[str, Any] = {
         "name": "incidentflow",
         "source": "incidentflow-mcp",
         "contract_coverage": contract_coverage,
@@ -174,6 +227,24 @@ def _incidentflow_capabilities_payload(
         ],
         "checked_at": _checked_at(),
     }
+    if resolved_response_mode != "full":
+        # One schema-id pattern instead of five ids per tool; `{tool}` is the
+        # canonical_name with "_" replaced by "-".
+        payload["schema_ids"] = {
+            "api_version": API_VERSION,
+            "schema_version": SCHEMA_VERSION,
+            "input": "incidentflow.{tool}.request",
+            "output": "incidentflow.{tool}.response",
+            "error": ERROR_SCHEMA_ID,
+        }
+        payload["notes"] = [
+            "Canonical inventory from the MCP registry; prefer it over cached docs. "
+            "Meta-tools are excluded. Category-level fields apply to every tool in it. "
+            "response_mode=full adds descriptions, annotations and per-tool schema ids."
+        ]
+        for category_payload in categories:
+            _hoist_shared_tool_fields(category_payload)
+    return payload
 
 
 def _mcp_version_payload(settings: Settings) -> dict[str, Any]:
@@ -319,7 +390,7 @@ async def _incidentflow_integrations_status_payload(
 def register_meta_tools(ctx: ToolRegistrationContext) -> None:
     @ctx.mcp.tool(**ctx.metadata("incidentflow_capabilities"))
     async def incidentflow_capabilities(
-        response_mode: str = "compact",
+        response_mode: ResponseMode = "compact",
         category: str | None = None,
     ) -> dict[str, Any]:
         return _incidentflow_capabilities_payload(response_mode=response_mode, category=category)

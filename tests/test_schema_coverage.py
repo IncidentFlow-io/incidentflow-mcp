@@ -39,9 +39,20 @@ _META_TOOLS = {
 # Operational tools whose data schema is intentionally strict (extra="forbid").
 # Adding/removing a tool here is a deliberate contract decision, not an accident.
 EXPECTED_STRICT_TOOLS = {
+    "analyze_dashboard_health",
+    "argocd_analyze_application",
+    "argocd_connection_health",
+    "argocd_find_recent_deployments",
+    "argocd_get_application",
+    "argocd_get_application_resources",
+    "argocd_list_applications",
     "correlate_alerts",
+    "external_status_check",
     "grafana_connection_health",
+    "grafana_get_dashboard",
+    "grafana_get_panel_view",
     "grafana_list_dashboards",
+    "grafana_metrics_query",
     "incident_summary",
     "integration_guide",
     "investigation_continue",
@@ -49,9 +60,21 @@ EXPECTED_STRICT_TOOLS = {
     "investigation_list",
     "investigation_recheck",
     "k8s_connection_health",
+    "k8s_get_pod_logs",
+    "k8s_inspect_pod",
+    "k8s_list_deployments",
+    "k8s_list_events",
+    "k8s_list_namespaces",
+    "k8s_list_pods",
+    "k8s_list_services",
+    "k8s_overview",
+    "k8s_workload",
+    "knowledge_get",
     "knowledge_upsert",
     "logs_list_sources",
     "logs_query",
+    "private_knowledge_search",
+    "public_knowledge_search",
     "slack_alert_thread",
     "slack_alerts_list",
 }
@@ -105,3 +128,9 @@ def test_every_tool_output_schema_is_valid_and_enveloped() -> None:
 def test_schema_catalog_resolves_every_id() -> None:
     for sid in all_schema_ids():
         assert get_schema(sid) is not None, f"catalog id has no schema: {sid}"
+
+
+def test_every_tool_is_strict() -> None:
+    """Audit item 2: 100% strict data schemas, meta tools included."""
+    permissive = sorted(name for name in TOOL_OUTPUT_MODELS if schema_mode(name) != "strict")
+    assert not permissive, f"Permissive data schemas left: {permissive}"

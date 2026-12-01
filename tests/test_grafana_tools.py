@@ -561,3 +561,60 @@ def test_panel_queries_untouched_when_all_panels_returned() -> None:
     limit_panel_queries_to_returned_panels(payload)
     assert payload["panel_queries_returned"] == 2
     assert "truncated" not in payload
+
+
+async def test_series_without_samples_are_summarized_not_returned() -> None:
+    """Audit item 7: 26 of 38 series came back as {"samples": []}."""
+    busy = {"metric": {"tool": "busy"}, "samples": [{"timestamp": 1.0, "value": 2.0}]}
+    idle = [{"metric": {"tool": f"idle-{i}"}, "samples": []} for i in range(12)]
+    client = FakeClient(query={"series": [*idle, busy]})
+
+    result = (await grafana_metrics_query(client, datasource_uid="ds", query="up")).model_dump()
+
+    assert [item["metric"] for item in result["series"]] == [{"tool": "busy"}]
+    assert result["series_total"] == 13
+    assert result["series_with_samples"] == 1
+    assert result["empty_series"]["count"] == 12
+    assert len(result["empty_series"]["labels"]) == 10
+    assert result["empty_series"]["labels_truncated"] is True
+    assert "truncated" not in result  # dropping empty series is not truncation
+    assert any("no samples" in warning for warning in result["warnings"])
+
+
+async def test_all_empty_series_report_no_data() -> None:
+    client = FakeClient(query={"series": [{"metric": {"tool": "idle"}, "samples": []}]})
+
+    result = (await grafana_metrics_query(client, datasource_uid="ds", query="up")).model_dump()
+
+    assert result["series"] == []
+    assert result["no_data"] is True
+    assert result["empty_series"]["labels"] == [{"tool": "idle"}]
+
+
+def test_dashboard_promql_is_returned_once() -> None:
+    """Audit item 10: with include_queries the PromQL was repeated in panel targets."""
+    from incidentflow_mcp.tools.grafana import dedupe_panel_query_expressions
+
+    expr = "sum(rate(http_requests_total[5m]))"
+    ds = {"type": "prometheus", "uid": "P1"}
+    payload: dict[str, Any] = {
+        "dashboard": {
+            "panels": [
+                {
+                    "id": 2,
+                    "datasource": ds,
+                    "targets": [{"datasource": ds, "expr": expr, "refId": "A"}],
+                }
+            ]
+        },
+        "panel_queries": [{"panel_id": 2, "ref_id": "A", "expr": expr, "datasource_uid": "P1"}],
+    }
+
+    dedupe_panel_query_expressions(payload)
+
+    import json
+
+    assert json.dumps(payload).count(expr) == 1
+    assert payload["dashboard"]["panels"][0]["targets"] == [
+        {"refId": "A", "expr_ref": "panel_queries"}
+    ]

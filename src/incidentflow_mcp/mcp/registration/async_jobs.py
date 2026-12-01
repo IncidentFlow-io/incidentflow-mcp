@@ -10,6 +10,7 @@ from typing import Annotated, Any
 from pydantic import Field
 
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
+from incidentflow_mcp.mcp.input_types import ExecutionMode, ResponseMode
 from incidentflow_mcp.mcp.services.async_jobs import (
     TERMINAL_JOB_STATUSES,
     build_async_result,
@@ -58,7 +59,7 @@ def register_async_tools(
         incident_id: str = "",
         include_timeline: bool = True,
         include_affected_services: bool = True,
-        execution_mode: str = "auto",
+        execution_mode: ExecutionMode = "auto",
         workspace_id: str | None = None,
         check_id: str | None = None,
         wait_for_result: bool = True,
@@ -185,7 +186,7 @@ def register_async_tools(
         ] = None,
         window_minutes: int = 60,
         min_cluster_size: int = 2,
-        execution_mode: str = "auto",
+        execution_mode: ExecutionMode = "auto",
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
         normalized_alerts = normalize_correlation_alerts(alerts, alerts_json)
@@ -214,13 +215,13 @@ def register_async_tools(
     @mcp.tool(**ctx.metadata("external_status_check"))
     async def external_status_check(
         providers: list[str] | None = None,
-        execution_mode: str = "async",
+        execution_mode: ExecutionMode = "async",
         workspace_id: str | None = None,
         job_id: str | None = None,
         check_id: str | None = None,
         wait_for_result: bool = True,
-        days_back: int = 30,
-        response_mode: str = "compact",
+        days_back: Annotated[int, Field(ge=1, le=365)] = 30,
+        response_mode: ResponseMode = "compact",
     ) -> dict[str, Any]:
         mode = resolve_external_status_mode(execution_mode)
         if mode != "async":
