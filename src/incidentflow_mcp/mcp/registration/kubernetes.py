@@ -971,26 +971,43 @@ def register_kubernetes_tools(
                 "error": "Please specify a pod or deployment name to analyze.",
             }
 
-        rollout = await _send_k8s_agent_command(
-            current_bearer_token=current_bearer_token,
-            settings=settings,
-            cluster_id=cluster_id,
-            environment=environment,
-            cluster_name=cluster_name,
-            action="k8s.get_rollout_status",
-            params={"namespace": namespace, "deployment": workload},
-            timeout_seconds=timeout_seconds,
-            integration_context=guard if isinstance(guard, ResolvedIntegrationContext) else None,
-        )
-        pods = await _fetch_pods_for_analysis(
-            current_bearer_token=current_bearer_token,
-            settings=settings,
-            namespace=namespace,
-            cluster_id=cluster_id,
-            environment=environment,
-            cluster_name=cluster_name,
-            timeout_seconds=timeout_seconds,
-            integration_context=guard if isinstance(guard, ResolvedIntegrationContext) else None,
+        integration_context = guard if isinstance(guard, ResolvedIntegrationContext) else None
+        # Rollout, pods and deployments are independent agent round trips (3-5 s each
+        # through gateway and agent). Run sequentially they plus the log fetch exceeded
+        # the 30 s tool deadline; concurrently the tool costs about two round trips.
+        rollout, pods, deployments = await asyncio.gather(
+            _send_k8s_agent_command(
+                current_bearer_token=current_bearer_token,
+                settings=settings,
+                cluster_id=cluster_id,
+                environment=environment,
+                cluster_name=cluster_name,
+                action="k8s.get_rollout_status",
+                params={"namespace": namespace, "deployment": workload},
+                timeout_seconds=timeout_seconds,
+                integration_context=integration_context,
+            ),
+            _fetch_pods_for_analysis(
+                current_bearer_token=current_bearer_token,
+                settings=settings,
+                namespace=namespace,
+                cluster_id=cluster_id,
+                environment=environment,
+                cluster_name=cluster_name,
+                timeout_seconds=timeout_seconds,
+                integration_context=integration_context,
+            ),
+            _send_k8s_agent_command(
+                current_bearer_token=current_bearer_token,
+                settings=settings,
+                cluster_id=cluster_id,
+                environment=environment,
+                cluster_name=cluster_name,
+                action="k8s.list_deployments",
+                params={"namespace": namespace},
+                timeout_seconds=timeout_seconds,
+                integration_context=integration_context,
+            ),
         )
         pods_data = pods.get("data") if isinstance(pods, dict) else None
         pod_items = pods_data.get("pods") if isinstance(pods_data, dict) else []
@@ -999,17 +1016,6 @@ def register_kubernetes_tools(
         rollout_status = rollout_payload.get("data")
         rollout_inner = (rollout_status or {}).get("rollout") or {}
         rollout_error = _command_error(rollout_payload)
-        deployments = await _send_k8s_agent_command(
-            current_bearer_token=current_bearer_token,
-            settings=settings,
-            cluster_id=cluster_id,
-            environment=environment,
-            cluster_name=cluster_name,
-            action="k8s.list_deployments",
-            params={"namespace": namespace},
-            timeout_seconds=timeout_seconds,
-            integration_context=guard if isinstance(guard, ResolvedIntegrationContext) else None,
-        )
         deployments_payload = json.loads(deployments)
         deployments_data = deployments_payload.get("data")
         deployments_error = _command_error(deployments_payload)
