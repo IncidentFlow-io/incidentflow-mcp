@@ -2241,3 +2241,80 @@ def test_status_pod_historical_liveness_failure_does_not_override_ready_after_re
     assert result["healthy"]
     assert result["issues"] == []
     assert result["historical_warnings"] == ["LivenessProbeFailure"]
+
+
+@pytest.mark.asyncio
+async def test_k8s_analyze_workload_runs_independent_agent_commands_concurrently(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regression: rollout, pods and deployments ran one after another and, with the
+    log fetch, exceeded the 30 s tool deadline on dev (3-5 s per agent round trip)."""
+    _allow_workspace_entitlements(monkeypatch)
+    monkeypatch.setattr(
+        "incidentflow_mcp.config.settings._settings",
+        Settings(
+            _env_file=None,
+            environment="development",
+            platform_api_base_url="http://platform.test",
+            redis_url="redis://test-only",
+        ),
+    )
+
+    async def allow_tool(*args: object, **kwargs: object) -> None:
+        _ = args, kwargs
+        return None
+
+    async def list_clusters(
+        self: PlatformAPIAgentCommandsClient,
+        *,
+        bearer_token: str,
+    ) -> list[dict[str, object]]:
+        _ = self, bearer_token
+        return [{"cluster_id": "cluster_prod", "name": "prod", "connected": True}]
+
+    state = {"active": 0, "peak": 0}
+
+    async def send_agent_command(
+        self: PlatformAPIAgentCommandsClient,
+        *,
+        bearer_token: str,
+        cluster_id: str,
+        action: str,
+        params: dict[str, object],
+        timeout_seconds: int | None = None,
+    ) -> dict[str, object]:
+        _ = self, bearer_token, cluster_id, params, timeout_seconds
+        state["active"] += 1
+        state["peak"] = max(state["peak"], state["active"])
+        await asyncio.sleep(0.05)
+        state["active"] -= 1
+        if action == "k8s.get_rollout_status":
+            return {
+                "command_id": "c1",
+                "status": "failed",
+                "data": None,
+                "error": {"code": "NOT_FOUND", "message": "not found"},
+            }
+        if action == "k8s.list_pods":
+            return {"command_id": "c2", "status": "succeeded", "data": {"pods": []}}
+        if action == "k8s.list_deployments":
+            return {"command_id": "c3", "status": "succeeded", "data": {"deployments": []}}
+        raise AssertionError(f"unexpected action: {action}")
+
+    monkeypatch.setattr(
+        "incidentflow_mcp.mcp.server.resolve_tool_integration_context",
+        allow_tool,
+    )
+    monkeypatch.setattr(PlatformAPIAgentCommandsClient, "list_clusters", list_clusters)
+    monkeypatch.setattr(PlatformAPIAgentCommandsClient, "send_agent_command", send_agent_command)
+
+    _set_k8s_tool_context()
+    try:
+        await create_mcp_server()._tool_manager.call_tool(
+            "k8s_workload",
+            {"namespace": "incidentflow-dev", "workload": "api"},
+        )
+    finally:
+        clear_current_auth_context()
+
+    assert state["peak"] == 3
