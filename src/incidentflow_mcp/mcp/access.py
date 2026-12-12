@@ -39,21 +39,24 @@ class ToolAccessResolver:
         workspace_id = self.request_context.workspace_id()
         if workspace_id is None:
             return _entitlement_error("ENTITLEMENTS_UNAVAILABLE", "Workspace context is required")
+        read_only = spec.annotations.get("readOnlyHint") is True
         try:
-            snapshot = await PlatformEntitlementsClient(self.settings).get(workspace_id)
+            # Same rule as ToolRegistrationContext: reads may use the short-lived
+            # (<=60s) successful snapshot, writes always re-check upstream.
+            snapshot = await PlatformEntitlementsClient(self.settings).get(
+                workspace_id, allow_cached=read_only
+            )
         except EntitlementsUnavailable:
             return _entitlement_error(
                 "ENTITLEMENTS_UNAVAILABLE", "Workspace entitlements are temporarily unavailable"
             )
-        permitted = (
-            snapshot.readable if spec.annotations.get("readOnlyHint") is True else snapshot.writable
-        )
+        permitted = snapshot.readable if read_only else snapshot.writable
         if not permitted:
             return _entitlement_error(
                 "BILLING_REMEDIATION_REQUIRED",
                 (
                     "Read access is not available for this workspace"
-                    if spec.annotations.get("readOnlyHint") is True
+                    if read_only
                     else "Billing needs attention before this workspace action can run"
                 ),
             )

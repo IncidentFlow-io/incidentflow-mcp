@@ -1,5 +1,6 @@
 """Read-only vendor-neutral Logs MCP tools."""
 
+import asyncio
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
@@ -13,6 +14,8 @@ from incidentflow_mcp.mcp.errors import (
     tool_error,
 )
 from incidentflow_mcp.platform_api.logs_client import PlatformLogsClient, PlatformLogsError
+
+_HEALTH_CHECK_CONCURRENCY = 4
 
 
 class LogTimeRange(BaseModel):
@@ -159,12 +162,21 @@ def register_logs_tools(
         result = await call("logs_list_sources", "sources", {})
         payload = result if isinstance(result, dict) else {"sources": result}
         if include_health and not is_tool_error(payload):
-            for source in payload.get("sources") or []:
-                source_id = source.get("id") if isinstance(source, dict) else None
-                if source_id:
+            semaphore = asyncio.Semaphore(_HEALTH_CHECK_CONCURRENCY)
+
+            async def add_health(source: dict[str, Any]) -> None:
+                async with semaphore:
                     source["health"] = await call(
-                        "logs_list_sources", "health", {"source_id": str(source_id)}
+                        "logs_list_sources", "health", {"source_id": str(source["id"])}
                     )
+
+            await asyncio.gather(
+                *(
+                    add_health(source)
+                    for source in payload.get("sources") or []
+                    if isinstance(source, dict) and source.get("id")
+                )
+            )
         return payload
 
     @ctx.mcp.tool(**ctx.metadata("logs_query"))

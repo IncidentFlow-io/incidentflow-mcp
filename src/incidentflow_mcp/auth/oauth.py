@@ -12,6 +12,8 @@ import httpx
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
+from incidentflow_mcp.single_flight import SingleFlight
+
 
 @dataclass(slots=True)
 class OAuthValidationResult:
@@ -35,6 +37,7 @@ class JwksCache:
     def __init__(self) -> None:
         self._jwks: dict[str, Any] | None = None
         self._expires_at: float = 0.0
+        self._fetch: SingleFlight[dict[str, Any]] = SingleFlight()
 
     async def get(
         self,
@@ -47,11 +50,19 @@ class JwksCache:
         now = time.time()
         if not force_refresh and self._jwks is not None and now < self._expires_at:
             return self._jwks
+        return await self._fetch.run(
+            (jwks_url, force_refresh),
+            lambda: self._download(jwks_url, timeout_seconds, ttl_seconds),
+        )
 
+    async def _download(
+        self, jwks_url: str, timeout_seconds: float, ttl_seconds: int
+    ) -> dict[str, Any]:
+        now = time.time()
         async with httpx.AsyncClient(timeout=timeout_seconds) as client:
             response = await client.get(jwks_url)
             response.raise_for_status()
-            payload = response.json()
+            payload: dict[str, Any] = response.json()
 
         self._jwks = payload
         self._expires_at = now + ttl_seconds

@@ -217,8 +217,10 @@ def _set_k8s_tool_context() -> None:
 
 
 def _allow_workspace_entitlements(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def get(self: PlatformEntitlementsClient, workspace_id: str) -> object:
-        _ = self
+    async def get(
+        self: PlatformEntitlementsClient, workspace_id: str, *, allow_cached: bool = False
+    ) -> object:
+        _ = self, allow_cached
         assert workspace_id == "ws_123"
         return type("WritableEntitlements", (), {"readable": True, "writable": True})()
 
@@ -937,7 +939,17 @@ async def test_k8s_namespace_overview_returns_namespace_error_before_empty_overv
                     "message": 'namespace "does-not-exist" is not allowed',
                 },
             }
-        raise AssertionError(f"unexpected action after namespace preflight: {action}")
+        # Would leak if a denied pods read did not decide the whole answer.
+        return {
+            "command_id": "cmd_other",
+            "status": "succeeded",
+            "data": {
+                "deployments": [{"name": "leaked", "namespace": "does-not-exist"}],
+                "services": [{"name": "leaked", "namespace": "does-not-exist"}],
+                "events": [{"reason": "leaked", "type": "Warning"}],
+            },
+            "error": None,
+        }
 
     monkeypatch.setattr(
         "incidentflow_mcp.mcp.server.resolve_tool_integration_context",
@@ -959,7 +971,9 @@ async def test_k8s_namespace_overview_returns_namespace_error_before_empty_overv
     assert payload["status"] == "failed"
     assert payload["error"]["code"] == "NAMESPACE_DENIED"
     assert payload["cluster_id"] == "cluster_prod"
-    assert calls == [("k8s.list_pods", {"namespace": "does-not-exist"})]
+    assert ("k8s.list_pods", {"namespace": "does-not-exist"}) in calls
+    assert all(params == {"namespace": "does-not-exist"} for _, params in calls)
+    assert "leaked" not in json.dumps(payload)
 
 
 @pytest.mark.asyncio
@@ -2172,7 +2186,8 @@ async def test_namespace_overview_skips_redundant_agent_round_trips() -> None:
     client = FakeK8sHealthClient(
         [{"cluster_id": "cluster_prod", "name": "prod", "connected": True}], fixture
     )
-    prefetched = fixture[("k8s.list_pods", "incidentflow-prod")]
+    prefetched = asyncio.get_running_loop().create_future()
+    prefetched.set_result(fixture[("k8s.list_pods", "incidentflow-prod")])
 
     overview = await _k8s_cluster_overview_payload(
         client=client,

@@ -1,15 +1,21 @@
 from __future__ import annotations
 
 import logging
-from typing import Any
+import time
+from typing import Any, ClassVar
 
 import httpx
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.tracing import inject_trace_headers
+from incidentflow_mcp.platform_api.http import shared_ssl_context
 from incidentflow_mcp.slack.slack_client import SlackThreadFetchResult, normalize_channel_name
 
 logger = logging.getLogger(__name__)
+
+# A message's permalink never changes, and Slack needs one request per message.
+_PERMALINK_CACHE_TTL_SECONDS = 3600.0
+_PERMALINK_CACHE_MAX_ENTRIES = 4096
 
 
 class PlatformSlackAPIError(RuntimeError):
@@ -33,6 +39,8 @@ class PlatformSlackAPIError(RuntimeError):
 class PlatformSlackClient:
     """Slack read client backed by platform-api allowed-channel endpoints."""
 
+    _permalink_cache: ClassVar[dict[tuple[str, str, str, str], tuple[float, str]]] = {}
+
     def __init__(self, settings: Settings, *, workspace_id: str) -> None:
         if not settings.platform_api_base_url:
             raise ValueError("PLATFORM_API_BASE_URL is required for Slack platform mode")
@@ -46,6 +54,10 @@ class PlatformSlackClient:
             "X-Internal-Api-Key": token.get_secret_value(),
             "X-MCP-Client-Id": "incidentflow-mcp",
         }
+
+    @classmethod
+    def clear_cache(cls) -> None:
+        cls._permalink_cache.clear()
 
     def _raise_for_platform_error(self, response: httpx.Response) -> None:
         if not response.is_error:
@@ -76,7 +88,7 @@ class PlatformSlackClient:
         return headers
 
     async def _get(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, verify=shared_ssl_context()) as client:
             response = await client.get(
                 f"{self._base_url}{path}",
                 params=params,
@@ -86,7 +98,7 @@ class PlatformSlackClient:
         return response.json()
 
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
-        async with httpx.AsyncClient(timeout=self._timeout) as client:
+        async with httpx.AsyncClient(timeout=self._timeout, verify=shared_ssl_context()) as client:
             response = await client.post(
                 f"{self._base_url}{path}",
                 json=payload,
@@ -151,6 +163,15 @@ class PlatformSlackClient:
         return list(payload.get("messages", []) or [])
 
     async def permalink(self, *, channel_id: str, message_ts: str) -> str | None:
+        """Permalink of one message, cached after the first successful lookup.
+
+        Only the link is cached. The message itself is always read through
+        platform-api, which checks that the channel is still approved.
+        """
+        key = (self._base_url, self._workspace_id, channel_id, message_ts)
+        cached = self._permalink_cache.get(key)
+        if cached is not None and cached[0] > time.monotonic():
+            return cached[1]
         payload = await self._post(
             "/internal/integrations/slack/permalink",
             {
@@ -160,7 +181,15 @@ class PlatformSlackClient:
             },
         )
         permalink = payload.get("permalink")
-        return str(permalink) if permalink else None
+        if not permalink:
+            return None
+        if len(self._permalink_cache) >= _PERMALINK_CACHE_MAX_ENTRIES:
+            self._permalink_cache.clear()
+        self._permalink_cache[key] = (
+            time.monotonic() + _PERMALINK_CACHE_TTL_SECONDS,
+            str(permalink),
+        )
+        return str(permalink)
 
     async def resolve_user(self, user_id: str) -> str | None:
         _ = user_id

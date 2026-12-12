@@ -8,6 +8,7 @@ import hashlib
 import json
 import time
 from collections import OrderedDict
+from collections.abc import Awaitable
 from datetime import UTC, datetime
 from typing import Any
 
@@ -652,10 +653,12 @@ def _overview_payload(
     }
 
 
-async def _reuse_or_send(prefetched: dict[str, Any] | None, **kwargs: Any) -> dict[str, Any]:
-    """Use a response the caller already fetched for exactly this command."""
+async def _reuse_or_send(
+    prefetched: Awaitable[dict[str, Any]] | None, **kwargs: Any
+) -> dict[str, Any]:
+    """Use a response the caller already requested for exactly this command."""
     if prefetched is not None:
-        return prefetched
+        return await prefetched
     return await _send_k8s_command(**kwargs)
 
 
@@ -666,7 +669,7 @@ async def _k8s_cluster_overview_payload(
     cluster_id: str,
     namespace: str | None = None,
     timeout_seconds: int = 30,
-    prefetched_pods: dict[str, Any] | None = None,
+    prefetched_pods: Awaitable[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     if namespace:

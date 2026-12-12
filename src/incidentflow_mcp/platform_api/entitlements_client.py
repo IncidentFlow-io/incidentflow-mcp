@@ -11,6 +11,8 @@ import httpx
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.metrics import record_entitlement_snapshot
+from incidentflow_mcp.platform_api.http import shared_ssl_context
+from incidentflow_mcp.single_flight import SingleFlight
 
 
 class EntitlementsUnavailable(RuntimeError):
@@ -35,6 +37,7 @@ class PlatformEntitlementsClient:
 
     _cache: ClassVar[dict[str, tuple[float, EntitlementSnapshot]]] = {}
     _lock: ClassVar[asyncio.Lock] = asyncio.Lock()
+    _read_fetch: ClassVar[SingleFlight[EntitlementSnapshot]] = SingleFlight()
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -46,6 +49,16 @@ class PlatformEntitlementsClient:
             record_entitlement_snapshot(source="cache", result="hit")
             return cached[1]
         record_entitlement_snapshot(source="cache", result="miss")
+        if not allow_cached:
+            # Writes always get their own fresh answer.
+            return await self._fetch(workspace_id)
+        return await self._read_fetch.run(
+            (self._settings.platform_api_base_url, workspace_id),
+            lambda: self._fetch(workspace_id),
+        )
+
+    async def _fetch(self, workspace_id: str) -> EntitlementSnapshot:
+        now = time.monotonic()
         if (
             not self._settings.platform_api_base_url
             or not self._settings.platform_api_internal_api_key
@@ -58,7 +71,8 @@ class PlatformEntitlementsClient:
         }
         try:
             async with httpx.AsyncClient(
-                timeout=self._settings.platform_api_timeout_seconds
+                timeout=self._settings.platform_api_timeout_seconds,
+                verify=shared_ssl_context(),
             ) as client:
                 response = await client.get(url, headers=headers)
             response.raise_for_status()
