@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Callable
@@ -108,10 +109,14 @@ def register_async_tools(
                     "'3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f'"
                 ) from None
             incidents_client = PlatformIncidentsClient(settings, bearer_token=bearer_token)
-            incident = await incidents_client.get(incident_id)
-            timeline = (
-                await incidents_client.get_timeline(incident_id) if include_timeline else None
-            )
+            timeline = None
+            if include_timeline:
+                incident, timeline = await asyncio.gather(
+                    incidents_client.get(incident_id),
+                    incidents_client.get_timeline(incident_id),
+                )
+            else:
+                incident = await incidents_client.get(incident_id)
             result: IncidentSummaryOutput = incident_summary_from_platform(
                 input_data, incident, timeline
             )

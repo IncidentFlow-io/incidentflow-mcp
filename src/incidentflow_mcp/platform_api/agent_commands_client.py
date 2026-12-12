@@ -10,6 +10,8 @@ import httpx
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.tracing import get_tracer, inject_trace_headers
+from incidentflow_mcp.platform_api.http import shared_ssl_context
+from incidentflow_mcp.single_flight import SingleFlight
 
 
 class PlatformAPIAgentCommandsClient:
@@ -21,6 +23,7 @@ class PlatformAPIAgentCommandsClient:
     # still checks that the agent is online.
     CLUSTERS_CACHE_TTL_SECONDS: ClassVar[float] = 10.0
     _clusters_cache: ClassVar[dict[str, tuple[float, list[dict[str, Any]]]]] = {}
+    _clusters_fetch: ClassVar[SingleFlight[list[dict[str, Any]]]] = SingleFlight()
 
     def __init__(self, settings: Settings) -> None:
         if not settings.platform_api_base_url:
@@ -38,11 +41,13 @@ class PlatformAPIAgentCommandsClient:
         cached = self._clusters_cache.get(key)
         if cached is not None and cached[0] > now:
             return copy.deepcopy(cached[1])
-        clusters = await self._fetch_clusters(bearer_token=bearer_token)
+        clusters = await self._clusters_fetch.run(
+            key, lambda: self._fetch_clusters(bearer_token=bearer_token)
+        )
         if len(self._clusters_cache) >= 1024:
             self._clusters_cache.clear()
         self._clusters_cache[key] = (now + self.CLUSTERS_CACHE_TTL_SECONDS, copy.deepcopy(clusters))
-        return clusters
+        return copy.deepcopy(clusters)
 
     async def _fetch_clusters(self, *, bearer_token: str) -> list[dict[str, Any]]:
         tracer = get_tracer()
@@ -52,7 +57,9 @@ class PlatformAPIAgentCommandsClient:
             headers: dict[str, str] = {"Authorization": f"Bearer {bearer_token}"}
             inject_trace_headers(headers)
             try:
-                async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with httpx.AsyncClient(
+                    timeout=self._timeout, verify=shared_ssl_context()
+                ) as client:
                     response = await client.get(
                         f"{self._base_url}/api/v1/agents/clusters",
                         headers=headers,
@@ -124,7 +131,8 @@ class PlatformAPIAgentCommandsClient:
             inject_trace_headers(headers)
             try:
                 async with httpx.AsyncClient(
-                    timeout=remaining_deadline_seconds(self._timeout + (timeout_seconds or 0))
+                    timeout=remaining_deadline_seconds(self._timeout + (timeout_seconds or 0)),
+                    verify=shared_ssl_context(),
                 ) as client:
                     response = await client.post(
                         f"{self._base_url}/api/v1/agents/clusters/{cluster_id}/commands",

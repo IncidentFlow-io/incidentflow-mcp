@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -22,6 +23,7 @@ from incidentflow_mcp.platform_api.integration_status_client import (
     IntegrationStatusEndpoint,
     PlatformIntegrationStatusClient,
 )
+from incidentflow_mcp.single_flight import SingleFlight
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +88,9 @@ _STATUS_CACHE_TTL_SECONDS = 10.0
 
 class IntegrationStatusService:
     _status_cache: ClassVar[dict[str, tuple[float, dict[IntegrationType, IntegrationStatus]]]] = {}
+    _status_fetch: ClassVar[SingleFlight[dict[IntegrationType, IntegrationStatus] | None]] = (
+        SingleFlight()
+    )
 
     def __init__(self, settings: Settings) -> None:
         self._settings = settings
@@ -127,11 +132,17 @@ class IntegrationStatusService:
         if internal_statuses is not None:
             return internal_statuses
 
+        kubernetes, grafana, slack, argocd = await asyncio.gather(
+            self._kubernetes_status(),
+            self._grafana_status(),
+            self._slack_status(),
+            self._argocd_status(),
+        )
         return {
-            "kubernetes": await self._kubernetes_status(),
-            "grafana": await self._grafana_status(),
-            "slack": await self._slack_status(),
-            "argocd": await self._argocd_status(),
+            "kubernetes": kubernetes,
+            "grafana": grafana,
+            "slack": slack,
+            "argocd": argocd,
         }
 
     async def _internal_workspace_statuses(
@@ -148,10 +159,14 @@ class IntegrationStatusService:
         cached = self._status_cache.get(workspace_id)
         if cached is not None and cached[0] > now:
             return dict(cached[1])
-        statuses = await self._fetch_internal_workspace_statuses(principal)
+        # The internal endpoint answers per workspace, so parallel calls share one fetch.
+        statuses = await self._status_fetch.run(
+            (self._settings.platform_api_base_url, workspace_id),
+            lambda: self._fetch_internal_workspace_statuses(principal),
+        )
         if statuses is not None:
             self._status_cache[workspace_id] = (now + _STATUS_CACHE_TTL_SECONDS, dict(statuses))
-        return statuses
+        return dict(statuses) if statuses is not None else None
 
     async def _fetch_internal_workspace_statuses(
         self,

@@ -332,30 +332,42 @@ def register_kubernetes_tools(
             environment=environment,
             cluster_name=cluster_name,
         )
-        namespace_check = await _send_k8s_command(
-            client=client,
-            bearer_token=bearer_token,
-            cluster_id=resolved_cluster_id,
-            action="k8s.list_pods",
-            params={"namespace": namespace},
-            timeout_seconds=timeout_seconds,
-        )
-        if not _command_ok(namespace_check):
-            namespace_check["cluster_id"] = resolved_cluster_id
-            return _with_integration_context(
-                namespace_check,
-                guard if isinstance(guard, ResolvedIntegrationContext) else None,
-                settings,
+        # The pod list doubles as the access check. platform-api authorizes every
+        # command on its own, so the other reads start with it instead of after it;
+        # their results are dropped when the namespace is not allowed.
+        pods_task = asyncio.create_task(
+            _send_k8s_command(
+                client=client,
+                bearer_token=bearer_token,
+                cluster_id=resolved_cluster_id,
+                action="k8s.list_pods",
+                params={"namespace": namespace},
+                timeout_seconds=timeout_seconds,
             )
-        overview = await _k8s_cluster_overview_payload(
-            client=client,
-            bearer_token=bearer_token,
-            cluster_id=resolved_cluster_id,
-            namespace=namespace,
-            timeout_seconds=timeout_seconds,
-            # The access check above already listed this namespace's pods.
-            prefetched_pods=namespace_check,
         )
+        overview_task = asyncio.create_task(
+            _k8s_cluster_overview_payload(
+                client=client,
+                bearer_token=bearer_token,
+                cluster_id=resolved_cluster_id,
+                namespace=namespace,
+                timeout_seconds=timeout_seconds,
+                prefetched_pods=pods_task,
+            )
+        )
+        try:
+            namespace_check = await pods_task
+            if not _command_ok(namespace_check):
+                namespace_check["cluster_id"] = resolved_cluster_id
+                return _with_integration_context(
+                    namespace_check,
+                    guard if isinstance(guard, ResolvedIntegrationContext) else None,
+                    settings,
+                )
+            overview = await overview_task
+        finally:
+            overview_task.cancel()
+            pods_task.cancel()
         overview.update({"status": "connected", "cluster_id": resolved_cluster_id})
         return _with_integration_context(
             overview,
@@ -521,17 +533,29 @@ def register_kubernetes_tools(
                 "error": "detail_level must be one of: summary, standard, debug",
             }
 
-        raw = await _send_k8s_agent_command(
-            current_bearer_token=current_bearer_token,
-            settings=settings,
-            cluster_id=cluster_id,
-            environment=environment,
-            cluster_name=cluster_name,
-            action="k8s.get_pod",
-            params={"namespace": namespace, "pod": pod},
-            timeout_seconds=timeout_seconds,
-            integration_context=guard if isinstance(guard, ResolvedIntegrationContext) else None,
-        )
+        async def send(action: str, params: dict[str, Any]) -> str:
+            return await _send_k8s_agent_command(
+                current_bearer_token=current_bearer_token,
+                settings=settings,
+                cluster_id=cluster_id,
+                environment=environment,
+                cluster_name=cluster_name,
+                action=action,
+                params=params,
+                timeout_seconds=timeout_seconds,
+                integration_context=(
+                    guard if isinstance(guard, ResolvedIntegrationContext) else None
+                ),
+            )
+
+        events_raw_str: str | None = None
+        if detail_level == "summary":
+            raw = await send("k8s.get_pod", {"namespace": namespace, "pod": pod})
+        else:
+            raw, events_raw_str = await asyncio.gather(
+                send("k8s.get_pod", {"namespace": namespace, "pod": pod}),
+                send("k8s.list_events", {"namespace": namespace}),
+            )
         payload = json.loads(raw)
         data = payload.get("data") if isinstance(payload, dict) else None
         pod_raw = data.get("pod") if isinstance(data, dict) else None
@@ -545,7 +569,7 @@ def register_kubernetes_tools(
             include_node=include_node,
         )
 
-        if detail_level == "summary":
+        if events_raw_str is None:
             return _with_integration_context(
                 {
                     "status": payload.get("status", "unknown"),
@@ -556,18 +580,7 @@ def register_kubernetes_tools(
                 settings,
             )
 
-        # standard / debug — also fetch events for this pod
-        events_raw_str = await _send_k8s_agent_command(
-            current_bearer_token=current_bearer_token,
-            settings=settings,
-            cluster_id=cluster_id,
-            environment=environment,
-            cluster_name=cluster_name,
-            action="k8s.list_events",
-            params={"namespace": namespace},
-            timeout_seconds=timeout_seconds,
-            integration_context=guard if isinstance(guard, ResolvedIntegrationContext) else None,
-        )
+        # standard / debug — also include the events of this pod
         events_payload = json.loads(events_raw_str)
         all_events = _command_data(events_payload, "events")
         pod_events = _sort_events_for_display(

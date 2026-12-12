@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, Literal
 
 import httpx
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from incidentflow_mcp.integrations import IntegrationStatusService
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
@@ -127,31 +128,34 @@ def register_argocd_tools(
         if "sync_history" in sections:
             history_limit = min(history_limit, sync_history_limit)
         try:
-            result = await argocd_tools.argocd_get_application(
-                _argocd_client(),
-                name=name,
-                integration_id=integration_id,
-                response_mode=response_mode,
-                history_limit=history_limit,
-            )
-            payload = result.model_dump(mode="json")
+            reads: dict[str, Awaitable[BaseModel]] = {
+                "application": argocd_tools.argocd_get_application(
+                    _argocd_client(),
+                    name=name,
+                    integration_id=integration_id,
+                    response_mode=response_mode,
+                    history_limit=history_limit,
+                )
+            }
             if "sync_history" in sections:
-                history = await argocd_tools.argocd_get_sync_history(
+                reads["sync_history"] = argocd_tools.argocd_get_sync_history(
                     _argocd_client(),
                     name=name,
                     integration_id=integration_id,
                     limit=sync_history_limit,
                 )
-                payload["sync_history"] = history.model_dump(mode="json")
             if "last_operation" in sections:
-                operation = await argocd_tools.argocd_get_last_operation(
+                reads["last_operation"] = argocd_tools.argocd_get_last_operation(
                     _argocd_client(),
                     name=name,
                     integration_id=integration_id,
                     response_mode=response_mode,
                     resource_limit=resource_limit,
                 )
-                payload["last_operation"] = operation.model_dump(mode="json")
+            results = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
+            payload = results.pop("application").model_dump(mode="json")
+            for section, section_result in results.items():
+                payload[section] = section_result.model_dump(mode="json")
         except httpx.HTTPStatusError as exc:
             return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
         return payload

@@ -27,6 +27,8 @@ ThreadMode = Literal["none", "metadata", "full"]
 
 # Slack has no bulk permalink method: one request per message.
 _PERMALINK_CONCURRENCY = 8
+_CHANNEL_CONCURRENCY = 4
+_THREAD_CONCURRENCY = 4
 
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
@@ -647,9 +649,11 @@ async def _channel_alerts(
     max_thread_replies: int,
     include_system_messages: bool,
     cache: dict[tuple[str, str], SlackThreadContext],
+    thread_slots: asyncio.Semaphore,
 ) -> list[SlackAlertMessage]:
     messages = await client.conversation_history(channel_id=channel_id, limit=limit)
     alerts: list[SlackAlertMessage] = []
+    threads: dict[str, list[tuple[SlackAlertMessage, dict[str, Any]]]] = {}
     for message in messages:
         if not include_system_messages and _is_system_message(message):
             continue
@@ -666,16 +670,27 @@ async def _channel_alerts(
         if thread_mode == "metadata":
             parsed.thread = _thread_metadata_from_message(message)
         elif thread_mode == "full":
-            parsed.thread = await _fetch_thread_context(
+            threads.setdefault(_thread_ts(message), []).append((parsed, message))
+
+        alerts.append(parsed)
+
+    async def add_thread(
+        thread_ts: str, members: list[tuple[SlackAlertMessage, dict[str, Any]]]
+    ) -> None:
+        async with thread_slots:
+            # Messages of one thread share a single fetch, based on the first of them.
+            context = await _fetch_thread_context(
                 client=client,
                 cache=cache,
                 channel_id=channel_id,
-                thread_ts=_thread_ts(message),
+                thread_ts=thread_ts,
                 max_replies=max_thread_replies,
-                base_message=message,
+                base_message=members[0][1],
             )
+        for alert, _ in members:
+            alert.thread = context
 
-        alerts.append(parsed)
+    await asyncio.gather(*(add_thread(ts, members) for ts, members in threads.items()))
     return alerts
 
 
@@ -734,10 +749,12 @@ async def fetch_slack_alerts(
 
     cache: dict[tuple[str, str], SlackThreadContext] = {}
     selected_mode: ThreadMode = thread_mode if include_threads else "none"
-    alerts: list[SlackAlertMessage] = []
-    for channel_id, channel_name in channels:
-        alerts.extend(
-            await _channel_alerts(
+    channel_slots = asyncio.Semaphore(_CHANNEL_CONCURRENCY)
+    thread_slots = asyncio.Semaphore(_THREAD_CONCURRENCY)
+
+    async def read_channel(channel_id: str, channel_name: str | None) -> list[SlackAlertMessage]:
+        async with channel_slots:
+            return await _channel_alerts(
                 client=client,
                 channel_id=channel_id,
                 channel_name=channel_name,
@@ -747,8 +764,16 @@ async def fetch_slack_alerts(
                 max_thread_replies=max_thread_replies,
                 include_system_messages=include_system_messages,
                 cache=cache,
+                thread_slots=thread_slots,
             )
+
+    alerts = [
+        alert
+        for channel_alerts in await asyncio.gather(
+            *(read_channel(channel_id, channel_name) for channel_id, channel_name in channels)
         )
+        for alert in channel_alerts
+    ]
     alerts.sort(key=_message_sort_key, reverse=True)
 
     parsed_count = len(alerts)
@@ -786,17 +811,19 @@ async def fetch_slack_alert_thread(
         if token is None:
             raise ValueError("Slack token or platform client is required")
         client = SlackClient(token)
-    fetched = await client.thread_replies(
-        channel_id=channel_id,
-        thread_ts=message_ts,
-        max_replies=max_replies,
-        include_root=False,
+    fetched, root_permalink = await asyncio.gather(
+        client.thread_replies(
+            channel_id=channel_id,
+            thread_ts=message_ts,
+            max_replies=max_replies,
+            include_root=False,
+        ),
+        client.permalink(channel_id=channel_id, message_ts=message_ts),
     )
     root_message = fetched.root
     if root_message is None and fetched.messages:
         root_message = fetched.messages[0]
 
-    root_permalink = await client.permalink(channel_id=channel_id, message_ts=message_ts)
     root_alert = (
         _parse_alert_message(
             message=root_message,
