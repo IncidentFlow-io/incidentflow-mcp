@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
+import httpx
 import pytest
 
 from incidentflow_mcp.config import Settings
@@ -274,3 +276,85 @@ async def test_emoji_header_without_alertmanager_title_is_parsed() -> None:
     assert result.returned == 1
     assert result.alerts[0].name == "KubePodCrashLooping"
     assert result.alerts[0].status == "firing"
+
+
+class PermalinkRecorder(FakeChannelsClient):
+    def __init__(self, histories: dict[str, list[dict[str, Any]]]) -> None:
+        super().__init__(histories)
+        self.requested: list[str] = []
+        self.active = 0
+        self.max_active = 0
+        self.errors: dict[str, Exception] = {}
+
+    async def permalink(self, *, channel_id: str, message_ts: str) -> str | None:
+        self.requested.append(message_ts)
+        self.active += 1
+        self.max_active = max(self.max_active, self.active)
+        await asyncio.sleep(0.001)
+        self.active -= 1
+        if message_ts in self.errors:
+            raise self.errors[message_ts]
+        return await super().permalink(channel_id=channel_id, message_ts=message_ts)
+
+
+def _distinct_alerts(count: int) -> list[dict[str, Any]]:
+    return [
+        {"ts": f"{1800000000 - i}.000100", "text": f"[FIRING:1] Alert{i}\nNamespace: ns"}
+        for i in range(count)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_permalinks_are_fetched_concurrently_within_a_bound() -> None:
+    fake = PermalinkRecorder({"C_ALERTS": _distinct_alerts(30)})
+
+    result = await fetch_slack_alerts(channel="alerts", limit=30, client=fake)
+
+    assert result.returned == 30
+    assert fake.max_active == slack_alerts._PERMALINK_CONCURRENCY
+    for alert in result.alerts:
+        assert alert.slack is not None
+        assert alert.permalink == f"https://slack.example/C_ALERTS/{alert.ts}"
+        assert alert.slack.permalink == alert.permalink
+        assert alert.slack.thread_permalink == alert.permalink
+
+
+@pytest.mark.asyncio
+async def test_permalinks_are_fetched_only_for_returned_alerts() -> None:
+    repeats = [{"ts": f"{1800000000 - i}.000100", "text": LEGACY_ALERT} for i in range(20)]
+    chatter = {"ts": "1700000000.000100", "text": "thanks, looking into it"}
+    fake = PermalinkRecorder({"C_ALERTS": [*repeats, chatter]})
+
+    result = await fetch_slack_alerts(channel="alerts", limit=50, client=fake)
+
+    assert result.parsed == 20
+    assert fake.requested == ["1800000000.000100"]
+    assert result.alerts[0].occurrences == 20
+    assert result.alerts[0].permalink == "https://slack.example/C_ALERTS/1800000000.000100"
+
+
+@pytest.mark.asyncio
+async def test_alert_posted_in_a_thread_links_to_message_and_thread() -> None:
+    reply = {"ts": "1800000005.000100", "thread_ts": "1800000000.000100", "text": LEGACY_ALERT}
+    fake = PermalinkRecorder({"C_ALERTS": [reply]})
+
+    result = await fetch_slack_alerts(channel="alerts", limit=10, client=fake)
+
+    context = result.alerts[0].slack
+    assert context is not None
+    assert context.permalink == "https://slack.example/C_ALERTS/1800000005.000100"
+    assert context.thread_permalink == "https://slack.example/C_ALERTS/1800000000.000100"
+
+
+@pytest.mark.parametrize(
+    "error",
+    [PlatformSlackAPIError("slack_rate_limited"), httpx.ReadTimeout("timed out")],
+)
+@pytest.mark.asyncio
+async def test_failed_permalink_does_not_lose_the_alerts(error: Exception) -> None:
+    fake = PermalinkRecorder({"C_ALERTS": _distinct_alerts(3)})
+    fake.errors = {"1799999999.000100": error}
+
+    result = await fetch_slack_alerts(channel="alerts", limit=10, client=fake)
+
+    assert [alert.permalink is None for alert in result.alerts] == [False, True, False]

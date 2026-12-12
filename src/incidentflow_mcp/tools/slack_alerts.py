@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import asyncio
+import logging
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from incidentflow_mcp.platform_api.slack_client import PlatformSlackClient
+from incidentflow_mcp.platform_api.slack_client import PlatformSlackAPIError, PlatformSlackClient
 from incidentflow_mcp.slack.slack_client import SlackClient, SlackThreadFetchResult
 from incidentflow_mcp.slack.thread_analyzer import (
     ThreadAggregateAnalysis,
@@ -17,7 +21,12 @@ from incidentflow_mcp.slack.thread_analyzer import (
     summarize_thread_for_sre,
 )
 
+logger = logging.getLogger(__name__)
+
 ThreadMode = Literal["none", "metadata", "full"]
+
+# Slack has no bulk permalink method: one request per message.
+_PERMALINK_CONCURRENCY = 8
 
 _IPV4_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 
@@ -588,6 +597,45 @@ def _parse_alert_message(
     return alert
 
 
+async def _permalinks(
+    client: Any, messages: Iterable[tuple[str, str]]
+) -> dict[tuple[str, str], str | None]:
+    """Permalinks by ``(channel_id, ts)``. A link that cannot be fetched is None."""
+
+    semaphore = asyncio.Semaphore(_PERMALINK_CONCURRENCY)
+
+    async def fetch(channel_id: str, ts: str) -> str | None:
+        async with semaphore:
+            try:
+                link: str | None = await client.permalink(channel_id=channel_id, message_ts=ts)
+                return link
+            except (PlatformSlackAPIError, httpx.HTTPError) as exc:
+                logger.warning("slack_permalink_failed error_type=%s", type(exc).__name__)
+                return None
+
+    keys = list(dict.fromkeys((channel_id, ts) for channel_id, ts in messages if ts))
+    links = await asyncio.gather(*(fetch(channel_id, ts) for channel_id, ts in keys))
+    return dict(zip(keys, links, strict=True))
+
+
+async def _add_permalinks(client: Any, alerts: list[SlackAlertMessage]) -> None:
+    contexts = [(alert, alert.slack) for alert in alerts if alert.slack is not None]
+    links = await _permalinks(
+        client,
+        (
+            (context.channel_id, ts)
+            for _, context in contexts
+            for ts in (context.message_ts, context.thread_ts)
+        ),
+    )
+    for alert, context in contexts:
+        alert.permalink = links.get((context.channel_id, context.message_ts))
+        context.permalink = alert.permalink
+        context.thread_permalink = (
+            links.get((context.channel_id, context.thread_ts)) or alert.permalink
+        )
+
+
 async def _channel_alerts(
     *,
     client: Any,
@@ -605,22 +653,12 @@ async def _channel_alerts(
     for message in messages:
         if not include_system_messages and _is_system_message(message):
             continue
-        ts = str(message.get("ts") or "")
-        permalink = await client.permalink(channel_id=channel_id, message_ts=ts) if ts else None
-        thread_ts = _thread_ts(message)
-        thread_permalink = (
-            await client.permalink(channel_id=channel_id, message_ts=thread_ts)
-            if thread_ts and thread_ts != ts
-            else permalink
-        )
-
         parsed = _parse_alert_message(
             message=message,
             channel_id=channel_id,
             channel_name=channel_name,
-            permalink=permalink,
+            permalink=None,  # added by _add_permalinks, only for the returned alerts
             include_raw=include_raw,
-            thread_permalink=thread_permalink,
         )
         if parsed is None:
             continue
@@ -632,7 +670,7 @@ async def _channel_alerts(
                 client=client,
                 cache=cache,
                 channel_id=channel_id,
-                thread_ts=thread_ts,
+                thread_ts=_thread_ts(message),
                 max_replies=max_thread_replies,
                 base_message=message,
             )
@@ -716,6 +754,7 @@ async def fetch_slack_alerts(
     parsed_count = len(alerts)
     if deduplicate:
         alerts = _merge_duplicate_alerts(alerts)
+    await _add_permalinks(client, alerts)
 
     first_id, first_name = channels[0]
     return SlackAlertsOutput(
@@ -847,6 +886,9 @@ async def _thread_context_from_fetch(
     user_cache: dict[str, str | None] = {}
     last_reply_ts = str(base_message.get("latest_reply") or "") or None
 
+    links = await _permalinks(
+        client, ((channel_id, str(reply.get("ts") or "")) for reply in fetched.replies)
+    )
     for reply in fetched.replies:
         ts = str(reply.get("ts") or "")
         user = reply.get("user") or reply.get("bot_id")
@@ -854,7 +896,6 @@ async def _thread_context_from_fetch(
             participants.add(str(user))
         if ts:
             last_reply_ts = ts
-        permalink = await client.permalink(channel_id=channel_id, message_ts=ts) if ts else None
         reply_analyses.append(
             analyze_reply(
                 text=_message_text(reply) or str(reply.get("text") or ""),
@@ -865,7 +906,7 @@ async def _thread_context_from_fetch(
                     reply=reply,
                     user_cache=user_cache,
                 ),
-                permalink=permalink,
+                permalink=links.get((channel_id, ts)),
             )
         )
 
