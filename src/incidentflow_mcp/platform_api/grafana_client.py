@@ -119,8 +119,13 @@ class PlatformGrafanaClient:
         start: str = "now-6h",
         end: str = "now",
         step: str | None = None,
+        panel_limit: int | None = None,
     ) -> dict[str, Any]:
-        """Analyze a dashboard's health over a time window (server-side guarded)."""
+        """Analyze a dashboard's health over a time window (server-side guarded).
+
+        ``panel_limit`` makes platform-api run only the first N panel queries
+        (older platform-api ignores it and MCP still trims the copy).
+        """
         body: dict[str, Any] = {
             "workspace_id": self._workspace_id,
             "dashboard_uid": dashboard_uid,
@@ -129,6 +134,8 @@ class PlatformGrafanaClient:
         }
         if step is not None:
             body["step"] = step
+        if panel_limit is not None:
+            body["panel_limit"] = panel_limit
         return await self._post(f"{_BASE_PATH}/analyze", body)
 
     async def get_panel_view(

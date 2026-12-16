@@ -37,6 +37,7 @@ class GrafanaReadClient(Protocol):
         start: str = "now-6h",
         end: str = "now",
         step: str | None = None,
+        panel_limit: int | None = None,
     ) -> dict[str, Any]: ...
     async def get_panel_view(
         self,
@@ -255,9 +256,10 @@ def _bucket_max(samples: list[Any], keep: int) -> list[Any]:
 def _fit_sample_budget(panels: list[dict[str, Any]], *, budget: int) -> bool:
     """Shrink panel series in place so all samples together fit ``budget``.
 
-    A flat series (every value equal) keeps only its first and last sample. If the
-    rest is still over budget, each series is reduced to an equal share with
-    bucket max. Returns whether anything was reduced.
+    A flat series (every value equal) always keeps only its first and last
+    sample: 120 copies of "1" say nothing more. If the rest is still over budget,
+    each series is reduced to an equal share with bucket max. Returns whether
+    anything was reduced.
     """
 
     series_items: list[dict[str, Any]] = []
@@ -273,21 +275,21 @@ def _fit_sample_budget(panels: list[dict[str, Any]], *, budget: int) -> bool:
         item["samples_returned"] = len(samples)
         item["samples_truncated"] = True
 
-    total = sum(len(item["samples"]) for item in series_items)
-    if total <= budget:
-        return False
+    reduced = False
     for item in series_items:
         samples = item["samples"]
         if len(samples) > 2 and len({_sample_value(sample) for sample in samples}) == 1:
             reduce(item, [samples[0], samples[-1]])
             item["flat"] = True
+            reduced = True
     total = sum(len(item["samples"]) for item in series_items)
     if total > budget:
+        reduced = True
         share = max(2, budget // max(1, len(series_items)))
         for item in series_items:
             if len(item["samples"]) > share:
                 reduce(item, _bucket_max(item["samples"], share))
-    return True
+    return reduced
 
 
 def _has_samples(item: Any) -> bool:
@@ -414,14 +416,20 @@ def _compact_dashboard_payload(payload: dict[str, Any], *, panel_limit: int) -> 
 
 
 def _compact_analyze_payload(
-    payload: dict[str, Any], *, panel_limit: int, max_series: int, max_points: int
+    payload: dict[str, Any],
+    *,
+    panel_limit: int,
+    max_series: int,
+    max_points: int,
+    queries_total: int | None = None,
 ) -> dict[str, Any]:
     compact = dict(payload)
     panels = compact.get("panels")
     if not isinstance(panels, list):
         return compact
 
-    total_panels = len(panels)
+    # platform-api now runs only panel_limit queries and reports how many exist.
+    total_panels = max(len(panels), queries_total or 0)
     compact_panels: list[dict[str, Any]] = []
     truncated = total_panels > panel_limit
     for panel in panels[:panel_limit]:
@@ -454,9 +462,10 @@ def _compact_analyze_payload(
         _append_warning(
             compact,
             (
-                f"Samples reduced to about {ANALYZE_COMPACT_SAMPLE_BUDGET} in total: flat "
-                "series keep first and last sample, others keep the largest value per "
-                "time bucket. Use grafana_get_panel_view or response_mode=full for every point."
+                "Flat series keep only their first and last sample (flat: true); the "
+                f"response holds at most about {ANALYZE_COMPACT_SAMPLE_BUDGET} samples, "
+                "others keep the largest value per time bucket. Use grafana_get_panel_view "
+                "or response_mode=full for every point."
             ),
         )
     return compact
@@ -537,7 +546,8 @@ def _analysis_window(
                 "samples": (
                     f"bucket max to {max_points} per series (whole window kept)"
                     + (
-                        f", then to about {ANALYZE_COMPACT_SAMPLE_BUDGET} in the whole response"
+                        ", flat series as first and last sample, at most about "
+                        f"{ANALYZE_COMPACT_SAMPLE_BUDGET} in the whole response"
                         if budget_applied
                         else ""
                     )
@@ -798,14 +808,32 @@ async def analyze_dashboard_health(
     max_series: int = 20,
     max_points: int = 120,
 ) -> AnalyzeOutput:
-    upstream = await client.analyze(dashboard_uid=dashboard_uid, start=start, end=end, step=step)
+    upstream = await client.analyze(
+        dashboard_uid=dashboard_uid,
+        start=start,
+        end=end,
+        step=step,
+        # Full mode is the raw diagnostic view and keeps every panel.
+        panel_limit=panel_limit if response_mode == "compact" else None,
+    )
+    queries_total = None
+    if isinstance(upstream, dict):
+        upstream = dict(upstream)
+        raw_total = upstream.pop("panel_queries_total", None)
+        queries_total = raw_total if isinstance(raw_total, int) else None
     payload = upstream
     if response_mode == "compact":
         payload = _compact_analyze_payload(
-            upstream, panel_limit=panel_limit, max_series=max_series, max_points=max_points
+            upstream,
+            panel_limit=panel_limit,
+            max_series=max_series,
+            max_points=max_points,
+            queries_total=queries_total,
         )
     if isinstance(payload, dict):
         payload = dict(payload)
+        if response_mode == "full" and queries_total is not None:
+            payload["panels_total"] = queries_total
         if response_mode == "full" and isinstance(payload.get("panels"), list):
             payload["panels"] = [
                 _query_cardinality(panel) for panel in payload["panels"] if isinstance(panel, dict)
