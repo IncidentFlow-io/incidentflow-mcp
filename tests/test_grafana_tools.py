@@ -68,9 +68,19 @@ class FakeClient:
         start: str = "now-6h",
         end: str = "now",
         step: str | None = None,
+        panel_limit: int | None = None,
     ) -> dict[str, Any]:
         self.calls.append(
-            ("analyze", {"dashboard_uid": dashboard_uid, "start": start, "end": end, "step": step})
+            (
+                "analyze",
+                {
+                    "dashboard_uid": dashboard_uid,
+                    "start": start,
+                    "end": end,
+                    "step": step,
+                    "panel_limit": panel_limit,
+                },
+            )
         )
         return self._payloads.get("analyze", {})
 
@@ -336,6 +346,7 @@ class TestAnalyze:
             "start": "now-6h",
             "end": "now",
             "step": None,
+            "panel_limit": 10,
         }
 
     async def test_analyze_forwards_window(self) -> None:
@@ -481,7 +492,7 @@ class TestAnalyze:
         )
         assert payload["truncated"] is True
         assert "sample_budget_applied" not in payload
-        assert any("Samples reduced" in warning for warning in payload["warnings"])
+        assert any("Flat series keep only" in warning for warning in payload["warnings"])
         window = payload["analysis_window"]
         assert "bucket max" in window["point_reduction"]["samples"]
         # The analysis itself still saw every upstream sample.
@@ -490,24 +501,53 @@ class TestAnalyze:
         assert window["returned_range"]["end"] == window["analyzed_range"]["end"]
 
     async def test_small_compact_analyze_is_not_reduced(self) -> None:
+        samples = [{"timestamp": float(t), "value": float(t % 3)} for t in range(10)]
         client = FakeClient(
             analyze={
                 "dashboard_uid": "mcp",
-                "panels": [
-                    {
-                        "series": [
-                            {
-                                "metric": {},
-                                "samples": [{"timestamp": 1.0, "value": 0.0}] * 10,
-                            }
-                        ]
-                    }
-                ],
+                "panels": [{"series": [{"metric": {}, "samples": samples}]}],
             }
         )
         out = await analyze_dashboard_health(client, dashboard_uid="mcp")
-        item = out.model_dump()["panels"][0]["series"][0]
+        payload = out.model_dump()
+        item = payload["panels"][0]["series"][0]
         assert len(item["samples"]) == 10 and "flat" not in item
+        assert payload["analysis_window"]["point_reduction"] == {"applied": False}
+
+    async def test_flat_series_collapse_even_under_budget(self) -> None:
+        # Regression (DEV): an availability panel of 120 x "1" came back whole
+        # because flat collapsing only ran when the response was over budget.
+        flat = [{"timestamp": float(t), "value": 1.0} for t in range(120)]
+        client = FakeClient(
+            analyze={"dashboard_uid": "api", "panels": [{"series": [{"samples": flat}]}]}
+        )
+        payload = (await analyze_dashboard_health(client, dashboard_uid="api")).model_dump()
+        item = payload["panels"][0]["series"][0]
+        assert item["flat"] is True
+        assert [s["timestamp"] for s in item["samples"]] == [0.0, 119.0]
+        assert item["samples_total"] == 120
+
+    async def test_panel_limit_is_sent_and_server_total_is_reported(self) -> None:
+        # Regression (DEV): platform-api ran all 62 panel queries to return 5.
+        client = FakeClient(
+            analyze={
+                "dashboard_uid": "api",
+                "panels": [{"panel_title": f"P{i}", "series": []} for i in range(5)],
+                "panel_queries_total": 62,
+            }
+        )
+        payload = (
+            await analyze_dashboard_health(client, dashboard_uid="api", panel_limit=5)
+        ).model_dump()
+        assert client.calls[-1][1]["panel_limit"] == 5
+        assert payload["panels_returned"] == 5 and payload["panels_total"] == 62
+        assert payload["truncated"] is True
+        assert "panel_queries_total" not in payload
+
+        await analyze_dashboard_health(
+            client, dashboard_uid="api", panel_limit=5, response_mode="full"
+        )
+        assert client.calls[-1][1]["panel_limit"] is None
 
 
 class TestPanelView:

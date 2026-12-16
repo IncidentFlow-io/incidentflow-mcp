@@ -283,7 +283,18 @@ Prometheus records the same phases in `incidentflow_platform_api_knowledge_upser
   its first and last sample (2026-12-16; before, it kept the latest 120 samples
   and a 6h window lost its first ~4 hours). It also keeps about 600 samples in
   the whole response (before, 5 panels returned ~100 KB). A series whose
-  values are all equal keeps its first and last sample and gets `flat: true`.
+  values are all equal always keeps only its first and last sample and gets
+  `flat: true`, also when the response is under budget.
+- Compact mode sends `panel_limit` to platform-api, which runs only those panel
+  queries and reports `panel_queries_total`; MCP returns it as `panels_total`
+  (2026-12-16: all 62 queries of a dashboard ran to return 5, hitting the 30 s
+  tool deadline). Full mode still analyzes every panel.
+- A dashboard that Grafana cannot serve in time is a 503
+  (`grafana_unavailable`, reason `timeout` / `http_<status>`) and a missing one
+  a 404, not an HTTP 500. Panel query failures name the cause even when the
+  exception has no text (`query failed: ReadTimeout`).
+- Anomalies say `spike:` for rises and `dip:` for drops. Panel views annotate
+  rises only (a 0 at the start of a busy series is not a spike).
   Other series are reduced to an equal share by largest |value| per time
   bucket, so spikes and the time span survive. Reduced series carry
   `samples_total` / `samples_returned` / `samples_truncated`, and
