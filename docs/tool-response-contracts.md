@@ -229,6 +229,16 @@ How to read the overlapping fields:
 | `entry_id` | v1 alias of `ui_id`; always the same value. |
 | `point_id` | Vector point id. |
 
+A point written by an old Platform API version may have no entry row: then
+`ui_id`/`entry_id` are `null`, `knowledge_get` still finds it by `document_id`,
+`point_id` or title (read from the vector store), but the web UI and
+`incidentflow knowledge get` cannot open it. Platform API
+`scripts.backfill_knowledge_entries` gives such points entry rows
+(incidentflow-platform `services/platform-api/docs/knowledge-backfill.ru.md`).
+The public `GET /api/v1/knowledge/{entry_id}` (CLI `knowledge get`) accepts the
+UUID, the `document_id` or the exact title; an ambiguous id or title is a 409
+listing the candidate UUIDs.
+
 `knowledge_upsert` also keeps `id` (v1 name of `document_id`). A successful
 write or unchanged re-save returns `persistence_state: "committed"` and
 `indexing_state: "indexed"` after PostgreSQL commits and Qdrant acknowledges the
@@ -268,6 +278,30 @@ Prometheus records the same phases in `incidentflow_platform_api_knowledge_upser
 - With `include_queries=true` each PromQL expression is returned once, in
   `panel_queries`; the matching panel target keeps its `refId` and
   `expr_ref: "panel_queries"` instead of a second copy of `expr`.
+- Compact `analyze_dashboard_health` keeps the whole analyzed window: each
+  series is reduced to `max_points` by largest |value| per time bucket, with
+  its first and last sample (2026-12-16; before, it kept the latest 120 samples
+  and a 6h window lost its first ~4 hours). It also keeps about 600 samples in
+  the whole response (before, 5 panels returned ~100 KB). A series whose
+  values are all equal keeps its first and last sample and gets `flat: true`.
+  Other series are reduced to an equal share by largest |value| per time
+  bucket, so spikes and the time span survive. Reduced series carry
+  `samples_total` / `samples_returned` / `samples_truncated`, and
+  `analysis_window.point_reduction.samples` says "bucket max". Anomalies are
+  still computed by platform-api on every point before any reduction.
+- Panel views never apply the dashboard's saved `namespace` (2026-12-16; a DEV
+  workspace got an empty view for the saved `incidentflow-prod`). It is
+  replaced by the single allowed namespace, or every namespace is shown with a
+  warning "dashboard default namespace=… was not applied". A
+  `variables.namespace` passed by the caller always wins (and is still
+  guarded).
+
+### Logs
+
+- `INVALID_ARGUMENT` for a time range names the cause after the colon: no
+  UTC offset, `start` not before `end`, `end` in the future (with the server's
+  current time), or a range beyond the source lookback (with the allowed
+  seconds).
 
 ## Production rollout checks
 

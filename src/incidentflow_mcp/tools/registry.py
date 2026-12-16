@@ -1199,7 +1199,10 @@ _TOOL_SPECS: list[ToolSpec] = [
             "Use this when you need a read-only health summary for an allow-listed Grafana "
             "dashboard over a time window. Extracts panel PromQL, runs guarded range queries, "
             "and returns per-panel series, anomaly flags, and a concise summary. Defaults "
-            "to response_mode=compact with bounded panels, series, and samples."
+            "to response_mode=compact with bounded panels, series, and samples: the whole "
+            "window is kept, about 600 samples in total, flat series as first and last "
+            "sample, others reduced to the largest value per time bucket. Anomalies are "
+            "computed on every point first."
         ),
         input_schema={
             "type": "object",
