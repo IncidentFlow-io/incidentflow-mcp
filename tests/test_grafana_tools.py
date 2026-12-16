@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 from incidentflow_mcp.tools.grafana import (
+    ANALYZE_COMPACT_SAMPLE_BUDGET,
     analyze_dashboard_health,
     grafana_extract_panel_queries,
     grafana_get_dashboard,
@@ -416,7 +418,7 @@ class TestAnalyze:
         }
         assert window["anomaly_detection"] == "full_series"
         assert window["point_reduction"]["applied"] is True
-        assert "latest 1 per series" in window["point_reduction"]["samples"]
+        assert "bucket max to 1 per series" in window["point_reduction"]["samples"]
 
     async def test_analyze_window_without_reduction(self) -> None:
         client = FakeClient(
@@ -436,6 +438,76 @@ class TestAnalyze:
         assert window["step"] == "30s" and window["step_source"] == "requested"
         assert window["analyzed_range"] == {**window["returned_range"], "expression": "now-1h..now"}
         assert window["point_reduction"] == {"applied": False}
+
+    async def test_compact_analyze_fits_total_sample_budget(self) -> None:
+        # Regressions: 5 panels x 20 series came back as ~100 KB, and a 6h window
+        # (361 one-minute samples) lost its first 4 hours to "latest 120 samples".
+        # The spike sits in the first hour on purpose.
+        def series(index: int, spike_at: int | None) -> dict:
+            return {
+                "metric": {"tool": f"t{index}"},
+                "samples": [
+                    {"timestamp": float(t), "value": 5.0 if t == spike_at else 0.0}
+                    for t in range(361)
+                ],
+            }
+
+        panels = [
+            {
+                "panel_title": f"P{p}",
+                "series": [series(i, 10 if i % 2 else None) for i in range(20)],
+            }
+            for p in range(5)
+        ]
+        client = FakeClient(
+            analyze={"dashboard_uid": "mcp", "time_range": "now-1h..now", "panels": panels}
+        )
+
+        out = await analyze_dashboard_health(client, dashboard_uid="mcp")
+        payload = out.model_dump()
+
+        returned = [item for panel in payload["panels"] for item in panel["series"]]
+        assert sum(len(item["samples"]) for item in returned) <= ANALYZE_COMPACT_SAMPLE_BUDGET
+        assert len(json.dumps(payload)) < 50_000
+        flat = [item for item in returned if item.get("flat")]
+        assert flat and all(len(item["samples"]) == 2 for item in flat)
+        assert all(item["samples_total"] == 361 for item in returned)
+        # Every spiky series still carries its spike and full time span.
+        spiky = [item for item in returned if not item.get("flat")]
+        assert spiky and all(max(s["value"] for s in item["samples"]) == 5.0 for item in spiky)
+        assert all(
+            item["samples"][0]["timestamp"] == 0.0 and item["samples"][-1]["timestamp"] == 360.0
+            for item in returned
+        )
+        assert payload["truncated"] is True
+        assert "sample_budget_applied" not in payload
+        assert any("Samples reduced" in warning for warning in payload["warnings"])
+        window = payload["analysis_window"]
+        assert "bucket max" in window["point_reduction"]["samples"]
+        # The analysis itself still saw every upstream sample.
+        assert window["analyzed_range"]["points"] == 5 * 20 * 361
+        assert window["returned_range"]["start"] == window["analyzed_range"]["start"]
+        assert window["returned_range"]["end"] == window["analyzed_range"]["end"]
+
+    async def test_small_compact_analyze_is_not_reduced(self) -> None:
+        client = FakeClient(
+            analyze={
+                "dashboard_uid": "mcp",
+                "panels": [
+                    {
+                        "series": [
+                            {
+                                "metric": {},
+                                "samples": [{"timestamp": 1.0, "value": 0.0}] * 10,
+                            }
+                        ]
+                    }
+                ],
+            }
+        )
+        out = await analyze_dashboard_health(client, dashboard_uid="mcp")
+        item = out.model_dump()["panels"][0]["series"][0]
+        assert len(item["samples"]) == 10 and "flat" not in item
 
 
 class TestPanelView:

@@ -196,7 +196,7 @@ def _append_warning(payload: dict[str, Any], warning: str) -> None:
 
 
 def _trim_samples(
-    series: list[dict[str, Any]], *, max_points: int
+    series: list[dict[str, Any]], *, max_points: int, keep_span: bool = False
 ) -> tuple[list[dict[str, Any]], bool]:
     truncated = False
     compact_series: list[dict[str, Any]] = []
@@ -204,7 +204,9 @@ def _trim_samples(
         compact = dict(item)
         samples = compact.get("samples")
         if isinstance(samples, list) and len(samples) > max_points:
-            compact["samples"] = samples[-max_points:]
+            compact["samples"] = (
+                _bucket_max(samples, max_points) if keep_span else samples[-max_points:]
+            )
             compact["samples_returned"] = max_points
             compact["samples_total"] = len(samples)
             compact["samples_truncated"] = True
@@ -214,6 +216,78 @@ def _trim_samples(
 
 
 _EMPTY_SERIES_LABEL_LIMIT = 10
+
+# Samples allowed in one compact analyze_dashboard_health response, over every panel
+# and series. Without it the per-series cap alone let 5 panels of 20 series reach
+# ~100 KB (mostly flat zero lines), more than an MCP client will show.
+ANALYZE_COMPACT_SAMPLE_BUDGET = 600
+
+
+def _sample_value(sample: Any) -> float | None:
+    value = sample.get("value") if isinstance(sample, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value)
+
+
+def _bucket_max(samples: list[Any], keep: int) -> list[Any]:
+    """Keep ``keep`` samples: per equal-width bucket the one with the largest |value|.
+
+    Spikes survive the reduction; first and last samples keep the time span.
+    """
+
+    if keep >= len(samples):
+        return samples
+    if keep <= 1:
+        return samples[-1:]  # a single point: the current value
+    if keep == 2:
+        return [samples[0], samples[-1]]
+    inner = samples[1:-1]
+    buckets = keep - 2
+    picked: list[Any] = []
+    for index in range(buckets):
+        chunk = inner[index * len(inner) // buckets : (index + 1) * len(inner) // buckets]
+        if chunk:
+            picked.append(max(chunk, key=lambda item: abs(_sample_value(item) or 0.0)))
+    return [samples[0], *picked, samples[-1]]
+
+
+def _fit_sample_budget(panels: list[dict[str, Any]], *, budget: int) -> bool:
+    """Shrink panel series in place so all samples together fit ``budget``.
+
+    A flat series (every value equal) keeps only its first and last sample. If the
+    rest is still over budget, each series is reduced to an equal share with
+    bucket max. Returns whether anything was reduced.
+    """
+
+    series_items: list[dict[str, Any]] = []
+    for panel in panels:
+        series = panel.get("series")
+        for item in series if isinstance(series, list) else []:
+            if isinstance(item, dict) and isinstance(item.get("samples"), list):
+                series_items.append(item)
+
+    def reduce(item: dict[str, Any], samples: list[Any]) -> None:
+        item.setdefault("samples_total", len(item["samples"]))
+        item["samples"] = samples
+        item["samples_returned"] = len(samples)
+        item["samples_truncated"] = True
+
+    total = sum(len(item["samples"]) for item in series_items)
+    if total <= budget:
+        return False
+    for item in series_items:
+        samples = item["samples"]
+        if len(samples) > 2 and len({_sample_value(sample) for sample in samples}) == 1:
+            reduce(item, [samples[0], samples[-1]])
+            item["flat"] = True
+    total = sum(len(item["samples"]) for item in series_items)
+    if total > budget:
+        share = max(2, budget // max(1, len(series_items)))
+        for item in series_items:
+            if len(item["samples"]) > share:
+                reduce(item, _bucket_max(item["samples"], share))
+    return True
 
 
 def _has_samples(item: Any) -> bool:
@@ -277,7 +351,7 @@ def _query_cardinality(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _compact_query_payload(
-    payload: dict[str, Any], *, max_series: int, max_points: int
+    payload: dict[str, Any], *, max_series: int, max_points: int, keep_span: bool = False
 ) -> dict[str, Any]:
     compact = _query_cardinality(payload)
     series = compact.get("series")
@@ -285,7 +359,9 @@ def _compact_query_payload(
         return compact
 
     with_data = _drop_empty_series(compact, series)
-    bounded_series, samples_truncated = _trim_samples(with_data[:max_series], max_points=max_points)
+    bounded_series, samples_truncated = _trim_samples(
+        with_data[:max_series], max_points=max_points, keep_span=keep_span
+    )
     compact["series"] = bounded_series
     compact["series_returned"] = len(bounded_series)
     if len(with_data) > max_series or samples_truncated:
@@ -351,14 +427,19 @@ def _compact_analyze_payload(
     for panel in panels[:panel_limit]:
         if not isinstance(panel, dict):
             continue
-        panel_copy = _compact_query_payload(panel, max_series=max_series, max_points=max_points)
+        # Health analysis needs the whole window: keep the span and spikes (bucket max)
+        # instead of the latest samples, which dropped the first hours of a 6h range.
+        panel_copy = _compact_query_payload(
+            panel, max_series=max_series, max_points=max_points, keep_span=True
+        )
         truncated = truncated or bool(panel_copy.get("truncated"))
         compact_panels.append(panel_copy)
 
+    budget_applied = _fit_sample_budget(compact_panels, budget=ANALYZE_COMPACT_SAMPLE_BUDGET)
     compact["panels"] = compact_panels
     compact["panels_returned"] = len(compact_panels)
     compact["panels_total"] = total_panels
-    if truncated:
+    if truncated or budget_applied:
         compact["summary_hints"] = _analyze_summary_hints(compact_panels)
         compact["truncated"] = True
         _append_warning(
@@ -366,6 +447,16 @@ def _compact_analyze_payload(
             (
                 f"Dashboard analysis trimmed to {panel_limit} panels, {max_series} series "
                 f"per panel, and {max_points} samples per series."
+            ),
+        )
+    if budget_applied:
+        compact["sample_budget_applied"] = True
+        _append_warning(
+            compact,
+            (
+                f"Samples reduced to about {ANALYZE_COMPACT_SAMPLE_BUDGET} in total: flat "
+                "series keep first and last sample, others keep the largest value per "
+                "time bucket. Use grafana_get_panel_view or response_mode=full for every point."
             ),
         )
     return compact
@@ -422,6 +513,7 @@ def _analysis_window(
     """
 
     reduced = response_mode == "compact" and bool(returned.get("truncated"))
+    budget_applied = bool(returned.pop("sample_budget_applied", False))
     return {
         "requested_range": {"start": start, "end": end},
         "step": step,
@@ -443,7 +535,12 @@ def _analysis_window(
                 "panels": f"first {panel_limit}",
                 "series": f"first {max_series} per panel",
                 "samples": (
-                    f"latest {max_points} per series (older samples dropped, no downsampling)"
+                    f"bucket max to {max_points} per series (whole window kept)"
+                    + (
+                        f", then to about {ANALYZE_COMPACT_SAMPLE_BUDGET} in the whole response"
+                        if budget_applied
+                        else ""
+                    )
                 ),
             }
             if reduced

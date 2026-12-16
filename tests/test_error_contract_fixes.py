@@ -95,6 +95,20 @@ async def test_logs_client_keeps_only_short_policy_reason() -> None:
         ).query({"source_id": source})
     assert caught.value.message == ("Invalid Logs request: Log time range exceeds source lookback")
 
+    # platform-api's specific time-range reasons pass the safe-reason filter intact.
+    for reason in (
+        "Invalid log time range: end is in the future; use a time no later than now "
+        "(2026-12-16T09:35:00Z)",
+        "Invalid log time range: start must be before end",
+        "Invalid log time range: start and end need a UTC offset, e.g. 2026-01-01T10:00:00Z",
+        "Log time range exceeds source lookback: this source allows the last 900 seconds only",
+    ):
+        with pytest.raises(PlatformLogsError) as caught:
+            await client_for(400, {"code": "invalid_request", "message": reason}).query(
+                {"source_id": source}
+            )
+        assert caught.value.message == f"Invalid Logs request: {reason}"
+
     with pytest.raises(PlatformLogsError) as caught:
         await client_for(500, {"message": "db exploded"}).query({"source_id": source})
     assert caught.value.message == "Logs service unavailable"
