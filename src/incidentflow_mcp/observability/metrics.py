@@ -264,6 +264,12 @@ mcp_output_schema_violations_total = Counter(
     "MCP responses rejected or observed by the published output contract validator.",
     ["tool", "mode"],
 )
+mcp_tool_response_bytes = Histogram(
+    "incidentflow_mcp_tool_response_bytes",
+    "Size of successful MCP tool responses (structured content, JSON bytes).",
+    ["tool"],
+    buckets=(1_000, 5_000, 10_000, 25_000, 50_000, 100_000, 250_000, 500_000, 1_000_000),
+)
 mcp_tool_execution_seconds = Histogram(
     "incidentflow_mcp_tool_execution_seconds",
     "Time spent executing an admitted MCP tool, excluding admission and response streaming.",

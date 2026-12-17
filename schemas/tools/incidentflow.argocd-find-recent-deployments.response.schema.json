@@ -43,10 +43,48 @@
               ],
               "default": null
             },
+            "filters": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "limit": {
               "anyOf": [
                 {
                   "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "mode": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "latest",
+                    "history"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "next_cursor": {
+              "anyOf": [
+                {
+                  "type": "string"
                 },
                 {
                   "type": "null"

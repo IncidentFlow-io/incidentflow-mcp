@@ -41,6 +41,7 @@ EXPECTED_TOOL_NAMES = {
     "argocd_list_applications",
     "argocd_get_application",
     "argocd_get_application_resources",
+    "argocd_get_application_diff",
     "argocd_find_recent_deployments",
     "argocd_analyze_application",
     "knowledge_upsert",
@@ -70,7 +71,7 @@ REQUIRED_SUBMISSION_JUSTIFICATIONS = {
 
 EXPECTED_CAPABILITY_CATEGORY_TOTALS = {
     "kubernetes": 10,
-    "argocd": 6,
+    "argocd": 7,
     "grafana_prometheus": 6,
     "slack_incidents": 5,
     "knowledge": 5,
@@ -201,9 +202,9 @@ async def test_incidentflow_capabilities_returns_canonical_inventory() -> None:
         "incidentflow_status",
         "incidentflow_integrations_status",
     }
-    assert payload["total"] == 38
+    assert payload["total"] == 39
     assert payload["total"] == len(operational_names)
-    assert payload["read_only"] == 35
+    assert payload["read_only"] == 36
     assert payload["write_memory_only"] == 1
     assert payload["incidentflow_write"] == 3
     assert "canonical" in payload["summary"]
@@ -339,7 +340,7 @@ async def test_incidentflow_status_returns_build_metadata(monkeypatch: pytest.Mo
     assert payload["build_environment_mismatch"] is True
     assert payload["tools"] == {
         "registered": len(EXPECTED_TOOL_NAMES),
-        "operational": 38,
+        "operational": 39,
         "meta": 3,
     }
     assert payload["image"] == {

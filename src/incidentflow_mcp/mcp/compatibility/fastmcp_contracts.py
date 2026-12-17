@@ -36,7 +36,10 @@ from incidentflow_mcp.mcp.errors import (
     map_exception,
     tool_error_fields,
 )
-from incidentflow_mcp.observability.metrics import mcp_output_schema_violations_total
+from incidentflow_mcp.observability.metrics import (
+    mcp_output_schema_violations_total,
+    mcp_tool_response_bytes,
+)
 from incidentflow_mcp.observability.tool_events import GUARD_ERROR_SOURCE, record_tool_failure
 from incidentflow_mcp.rate_limit.execution import ToolBudgetExceeded, run_within_budget
 from incidentflow_mcp.tools.contracts import (
@@ -251,6 +254,38 @@ def _strict_fields_with_extensions(tool_name: str) -> frozenset[str] | None:
     return frozenset(names)
 
 
+# platform-api Argo CD error code -> canonical MCP code. One table, so the code
+# in the response, isError, logs and metrics is the same for every Argo CD tool.
+_ARGOCD_ERROR_CODES: dict[str, ErrorCode] = {
+    # The workspace's Argo CD token was rejected: the integration needs attention,
+    # the MCP caller's own credentials are fine.
+    "ARGOCD_AUTHENTICATION_FAILED": ErrorCode.INTEGRATION_UNAVAILABLE,
+    "ARGOCD_RBAC_DENIED": ErrorCode.PERMISSION_DENIED,
+    "APPLICATION_NOT_FOUND": ErrorCode.NOT_FOUND,
+    "ARGOCD_RATE_LIMITED": ErrorCode.RATE_LIMITED,
+    "ARGOCD_TIMEOUT": ErrorCode.TIMEOUT,
+    "ARGOCD_UPSTREAM_UNAVAILABLE": ErrorCode.UPSTREAM_ERROR,
+    "ARGOCD_TLS_ERROR": ErrorCode.INTEGRATION_UNAVAILABLE,
+    "ARGOCD_MALFORMED_RESPONSE": ErrorCode.UPSTREAM_ERROR,
+    "ARGOCD_RESPONSE_TOO_LARGE": ErrorCode.UPSTREAM_ERROR,
+    "ARGOCD_REQUEST_FAILED": ErrorCode.UPSTREAM_ERROR,
+}
+
+
+def _argocd_error_code(raw_error: dict[str, Any]) -> ErrorCode:
+    known = _ARGOCD_ERROR_CODES.get(str(raw_error.get("code") or ""))
+    if known is not None:
+        return known
+    status = raw_error.get("http_status")
+    if status == 504:
+        return ErrorCode.TIMEOUT
+    if isinstance(status, int) and 400 <= status < 500 and status not in {401, 403, 404, 409, 429}:
+        # An unknown 4xx from Argo CD is not the caller's bad input: the arguments
+        # already passed validation before platform-api called Argo CD.
+        return ErrorCode.UPSTREAM_ERROR
+    return _code_for_http_status(status) if isinstance(status, int) else ErrorCode.UPSTREAM_ERROR
+
+
 def _nested_argocd_failure(result: Any) -> dict[str, Any] | None:
     """Hoist a platform-api Argo CD failure (``ok: false`` + ``error``) into an error."""
 
@@ -260,7 +295,7 @@ def _nested_argocd_failure(result: Any) -> dict[str, Any] | None:
     if not isinstance(raw_error, dict):
         return None
     status = raw_error.get("http_status")
-    code = _code_for_http_status(status) if isinstance(status, int) else ErrorCode.UPSTREAM_ERROR
+    code = _argocd_error_code(raw_error)
     message = str(raw_error.get("message") or "Argo CD request failed")
     details = raw_error.get("details")
     if status == 403 and isinstance(details, dict) and details.get("application_name"):
@@ -270,6 +305,13 @@ def _nested_argocd_failure(result: Any) -> dict[str, Any] | None:
             f"Argo CD application '{details['application_name']}' was not found or is not "
             "visible to the IncidentFlow Argo CD token. Check the name with "
             "argocd_list_applications."
+        )
+    elif code == ErrorCode.INTEGRATION_UNAVAILABLE and raw_error.get("code") == (
+        "ARGOCD_AUTHENTICATION_FAILED"
+    ):
+        message = (
+            "The workspace's Argo CD token was rejected (HTTP 401). Reconnect or rotate the "
+            "Argo CD token in IncidentFlow integrations."
         )
     return {
         "code": code,
@@ -455,7 +497,17 @@ async def _run_tool_enveloped(tool: Any, arguments: dict[str, Any], context: Any
         warnings=_payload_warnings(result),
     )
 
-    return _redact_response(envelope)
+    redacted = _redact_response(envelope)
+    _observe_response_size(tool.name, redacted)
+    return redacted
+
+
+def _observe_response_size(tool_name: str, payload: Any) -> None:
+    try:
+        size = len(json.dumps(payload, default=str, separators=(",", ":")))
+    except (TypeError, ValueError):
+        return
+    mcp_tool_response_bytes.labels(tool=tool_name).observe(size)
 
 
 def harden_fastmcp_tool_contracts(

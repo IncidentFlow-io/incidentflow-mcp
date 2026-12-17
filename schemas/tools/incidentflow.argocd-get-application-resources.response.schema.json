@@ -102,6 +102,18 @@
               ],
               "default": null
             },
+            "summary": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
             "total": {
               "anyOf": [
                 {

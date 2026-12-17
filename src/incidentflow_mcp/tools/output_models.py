@@ -353,7 +353,7 @@ class K8sOverviewData(BaseModel):
 class ArgoCDCheck(BaseModel):
     model_config = _STRICT
     name: str
-    status: Literal["ok", "failed", "skipped", "warning"]
+    status: Literal["ok", "failed", "skipped", "warning", "unknown"]
     message: str
 
 
@@ -377,6 +377,8 @@ class ArgoCDConnectionHealthData(_ArgoCDBase):
     healthy: bool
     message: str | None = None
     checks: list[ArgoCDCheck] = Field(default_factory=list)
+    # Read-only capability metadata, e.g. capabilities.diff.available.
+    capabilities: dict[str, Any] | None = None
     application_count: int | None = None
     argocd_version: str | None = None
 
@@ -388,6 +390,7 @@ class ArgoCDListApplicationsData(_ArgoCDBase):
     returned: int | None = None
     total: int | None = None
     limit: int | None = None
+    summary: dict[str, Any] | None = None
 
 
 class ArgoCDGetApplicationData(_ArgoCDBase):
@@ -408,6 +411,7 @@ class ArgoCDApplicationResourcesData(_ArgoCDBase):
     resources: list[Any] = Field(default_factory=list)
     returned: int | None = None
     total: int | None = None
+    summary: dict[str, Any] | None = None
 
 
 class ArgoCDRecentDeploymentsData(_ArgoCDBase):
@@ -417,6 +421,22 @@ class ArgoCDRecentDeploymentsData(_ArgoCDBase):
     returned: int | None = None
     total: int | None = None
     limit: int | None = None
+    mode: Literal["latest", "history"] | None = None
+    next_cursor: str | None = None
+    filters: dict[str, Any] | None = None
+
+
+class ArgoCDApplicationDiffData(_ArgoCDBase):
+    """`argocd_get_application_diff` — Argo CD's normalized live vs desired comparison."""
+
+    application: dict[str, Any] | None = None
+    revisions: dict[str, Any] | None = None
+    comparison: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+    resources: list[dict[str, Any]] = Field(default_factory=list)
+    only_changed: bool | None = None
+    limits: dict[str, Any] | None = None
+    truncation: dict[str, Any] | None = None
 
 
 class ArgoCDAnalyzeApplicationData(_ArgoCDBase):
@@ -802,6 +822,7 @@ TOOL_OUTPUT_MODELS: dict[str, type[BaseModel] | dict[str, Any]] = {
     "argocd_list_applications": ArgoCDListApplicationsData,
     "argocd_get_application": ArgoCDGetApplicationData,
     "argocd_get_application_resources": ArgoCDApplicationResourcesData,
+    "argocd_get_application_diff": ArgoCDApplicationDiffData,
     "argocd_find_recent_deployments": ArgoCDRecentDeploymentsData,
     "argocd_analyze_application": ArgoCDAnalyzeApplicationData,
     # grafana

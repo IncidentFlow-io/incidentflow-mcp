@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
-import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 import httpx
-from pydantic import BaseModel, Field
+from pydantic import Field
 
 from incidentflow_mcp.integrations import IntegrationStatusService
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
-from incidentflow_mcp.mcp.errors import structured_guard_error, structured_tool_exception
+from incidentflow_mcp.mcp.errors import (
+    structured_guard_error,
+    structured_tool_exception,
+    tool_error,
+)
 from incidentflow_mcp.platform_api.argocd_client import PlatformArgoCDClient
 from incidentflow_mcp.tools import argocd as argocd_tools
+from incidentflow_mcp.tools.contracts import ErrorCode
 
 WorkspaceResolver = Callable[[str | None], str]
 TokenWorkspaceResolver = Callable[[], str | None]
@@ -35,6 +39,24 @@ def _argocd_health_is_healthy(payload: dict[str, Any]) -> bool:
         return False
     # No explicit signal: consider healthy when a server responded with a version.
     return bool(payload.get("argocd_version") or payload.get("server_url"))
+
+
+def _is_missing_route(response: httpx.Response) -> bool:
+    if response.status_code == 405:
+        return True
+    if response.status_code != 404:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    if not isinstance(body, dict):
+        return False
+    # platform-api answers an unknown route with {"code": "http_error", "message":
+    # "Not Found"}; a missing integration is {"code": "not_found", ...}.
+    if body.get("code") == "http_error" and body.get("message") == "Not Found":
+        return True
+    return "code" not in body and body.get("detail") == "Not Found"
 
 
 def register_argocd_tools(
@@ -122,43 +144,26 @@ def register_argocd_tools(
         guard = await ctx.resolve_tool_guard("argocd_get_application")
         if isinstance(guard, str):
             return structured_guard_error(guard)
-        sections = set(include or ())
+        sections = frozenset(include or ())
         # MCP-014: with include=sync_history the embedded application.history never
         # returns more entries than the sync_history_limit the caller asked for.
         if "sync_history" in sections:
             history_limit = min(history_limit, sync_history_limit)
         try:
-            reads: dict[str, Awaitable[BaseModel]] = {
-                "application": argocd_tools.argocd_get_application(
-                    _argocd_client(),
-                    name=name,
-                    integration_id=integration_id,
-                    response_mode=response_mode,
-                    history_limit=history_limit,
-                )
-            }
-            if "sync_history" in sections:
-                reads["sync_history"] = argocd_tools.argocd_get_sync_history(
-                    _argocd_client(),
-                    name=name,
-                    integration_id=integration_id,
-                    limit=sync_history_limit,
-                )
-            if "last_operation" in sections:
-                reads["last_operation"] = argocd_tools.argocd_get_last_operation(
-                    _argocd_client(),
-                    name=name,
-                    integration_id=integration_id,
-                    response_mode=response_mode,
-                    resource_limit=resource_limit,
-                )
-            results = dict(zip(reads, await asyncio.gather(*reads.values()), strict=True))
-            payload = results.pop("application").model_dump(mode="json")
-            for section, section_result in results.items():
-                payload[section] = section_result.model_dump(mode="json")
+            # One platform-api read: the include sections come from the same payload.
+            result = await argocd_tools.argocd_get_application(
+                _argocd_client(),
+                name=name,
+                integration_id=integration_id,
+                response_mode=response_mode,
+                history_limit=history_limit,
+                include=sections,
+                sync_history_limit=sync_history_limit,
+                resource_limit=resource_limit,
+            )
         except httpx.HTTPStatusError as exc:
             return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
-        return payload
+        return result.model_dump(mode="json")
 
     @ctx.mcp.tool(**ctx.metadata("argocd_get_application_resources"))
     async def argocd_get_application_resources(
@@ -188,6 +193,11 @@ def register_argocd_tools(
         project: str | None = None,
         namespace: str | None = None,
         limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        application: Annotated[str | None, Field(min_length=1, max_length=253)] = None,
+        mode: Literal["latest", "history"] = "latest",
+        since: Annotated[str | None, Field(max_length=64)] = None,
+        until: Annotated[str | None, Field(max_length=64)] = None,
+        cursor: Annotated[str | None, Field(max_length=256)] = None,
     ) -> dict[str, Any]:
         guard = await ctx.resolve_tool_guard("argocd_find_recent_deployments")
         if isinstance(guard, str):
@@ -199,6 +209,11 @@ def register_argocd_tools(
                 project=project,
                 namespace=namespace,
                 limit=limit,
+                application=application,
+                mode=mode,
+                since=since,
+                until=until,
+                cursor=cursor,
             )
         except httpx.HTTPStatusError as exc:
             return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
@@ -223,5 +238,46 @@ def register_argocd_tools(
                 history_limit=history_limit,
             )
         except httpx.HTTPStatusError as exc:
+            return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
+        return result.model_dump(mode="json")
+
+    @ctx.mcp.tool(**ctx.metadata("argocd_get_application_diff"))
+    async def argocd_get_application_diff(
+        name: Annotated[str, Field(min_length=1, max_length=253)],
+        integration_id: str | None = None,
+        resource_kind: Annotated[str | None, Field(min_length=1, max_length=253)] = None,
+        resource_name: Annotated[str | None, Field(min_length=1, max_length=253)] = None,
+        namespace: Annotated[str | None, Field(min_length=1, max_length=253)] = None,
+        only_changed: bool = True,
+        limit: Annotated[int | None, Field(ge=1, le=200)] = None,
+        response_mode: Literal["compact", "full"] = "compact",
+    ) -> dict[str, Any]:
+        guard = await ctx.resolve_tool_guard("argocd_get_application_diff")
+        if isinstance(guard, str):
+            return structured_guard_error(guard)
+        try:
+            result = await argocd_tools.argocd_get_application_diff(
+                _argocd_client(),
+                name=name,
+                integration_id=integration_id,
+                resource_kind=resource_kind,
+                resource_name=resource_name,
+                namespace=namespace,
+                only_changed=only_changed,
+                limit=limit,
+                response_mode=response_mode,
+            )
+        except httpx.HTTPStatusError as exc:
+            if _is_missing_route(exc.response):
+                # platform-api predates the diff endpoint (deploy order: platform-api
+                # first). A missing integration is a 404 too, but it carries a code.
+                return tool_error(
+                    ErrorCode.INTEGRATION_UNAVAILABLE,
+                    "Argo CD diff is not available yet: platform-api must be upgraded "
+                    "first. argocd_analyze_application and argocd_get_application_resources "
+                    "still work.",
+                    retryable=False,
+                    details={"reason": "platform_api_endpoint_missing"},
+                )
             return structured_tool_exception(exc, code="ARGOCD_HTTP_ERROR")
         return result.model_dump(mode="json")

@@ -1658,21 +1658,23 @@ components:
           description: Argo CD project filter.
         namespace:
           type: string
-          description: Destination namespace filter.
+          description: 'Destination namespace filter: the namespace the application deploys to (spec.destination.namespace),
+            exact match.'
         destination_cluster:
           type: string
-          description: Destination cluster name or server filter.
+          description: Destination cluster name or server URL, exact match.
         health_status:
           type: string
-          description: Health status filter.
+          description: Exact health status, e.g. Healthy, Degraded, Progressing.
         sync_status:
           type: string
-          description: Sync status filter.
+          description: Exact sync status, e.g. Synced, OutOfSync, Unknown.
         limit:
           type: integer
           default: 50
           minimum: 1
           maximum: 200
+          description: Maximum applications returned; total and summary count all.
       required: []
       title: argocd_list_applicationsArguments
     argocd_get_applicationArguments:
@@ -1696,8 +1698,9 @@ components:
           default: 5
           minimum: 1
           maximum: 20
-          description: Maximum application.history entries in compact mode. With include=sync_history
-            it is capped at sync_history_limit.
+          description: 'Compact mode: maximum entries in application.history (newest first). Capped at
+            sync_history_limit with include=sync_history, where the embedded copy keeps 1 entry. Ignored
+            with response_mode=full.'
         include:
           type: array
           items:
@@ -1718,7 +1721,8 @@ components:
           default: 10
           minimum: 1
           maximum: 200
-          description: 'Compact last_operation: maximum problem resources returned.'
+          description: 'Compact mode with include=last_operation: maximum problem resources (not Synced/Pruned)
+            listed in last_operation.operation.resource_errors.'
       required:
       - name
       title: argocd_get_applicationArguments
@@ -1758,7 +1762,26 @@ components:
           description: Argo CD project filter.
         namespace:
           type: string
-          description: Destination namespace filter.
+          description: Destination namespace filter (spec.destination.namespace).
+        application:
+          type: string
+          description: Only this application (exact name).
+        mode:
+          type: string
+          enum:
+          - latest
+          - history
+          default: latest
+          description: 'latest: one entry per application; history: every entry.'
+        since:
+          type: string
+          description: Only deployments at or after this ISO 8601 time.
+        until:
+          type: string
+          description: Only deployments at or before this ISO 8601 time.
+        cursor:
+          type: string
+          description: next_cursor from the previous page of the same query.
         limit:
           type: integer
           default: 50
@@ -1766,6 +1789,43 @@ components:
           maximum: 200
       required: []
       title: argocd_find_recent_deploymentsArguments
+    argocd_get_application_diffArguments:
+      type: object
+      properties:
+        name:
+          type: string
+          description: Argo CD application name.
+        integration_id:
+          type: string
+          description: Optional integration id.
+        resource_kind:
+          type: string
+          description: Only resources of this kind, e.g. Deployment.
+        resource_name:
+          type: string
+          description: Only resources with this exact name.
+        namespace:
+          type: string
+          description: Only resources in this namespace.
+        only_changed:
+          type: boolean
+          default: true
+          description: false also lists resources without differences.
+        limit:
+          type: integer
+          minimum: 1
+          maximum: 200
+          description: Maximum resources returned (capped at 20 in compact, 200 in full).
+        response_mode:
+          type: string
+          enum:
+          - compact
+          - full
+          default: compact
+          description: 'compact: bounded for chat; full: larger, still redacted.'
+      required:
+      - name
+      title: argocd_get_application_diffArguments
     argocd_analyze_applicationArguments:
       type: object
       properties:
@@ -2274,6 +2334,17 @@ components:
             - argocd_get_application
           arguments:
             $ref: '#/components/schemas/argocd_get_applicationArguments'
+      - type: object
+        required:
+        - name
+        - arguments
+        properties:
+          name:
+            type: string
+            enum:
+            - argocd_get_application_diff
+          arguments:
+            $ref: '#/components/schemas/argocd_get_application_diffArguments'
       - type: object
         required:
         - name

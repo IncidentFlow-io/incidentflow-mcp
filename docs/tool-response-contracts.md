@@ -152,6 +152,7 @@ AI client can misread a response.
 | `argocd_connection_health` | argocd | strict | truncated, warnings |
 | `argocd_find_recent_deployments` | argocd | strict | truncated, warnings |
 | `argocd_get_application` | argocd | strict | truncated, warnings |
+| `argocd_get_application_diff` | argocd | strict | truncated, warnings |
 | `argocd_get_application_resources` | argocd | strict | truncated, warnings |
 | `argocd_list_applications` | argocd | strict | truncated, warnings |
 | `analyze_dashboard_health` | grafana_prometheus | strict | — |
@@ -306,6 +307,54 @@ Prometheus records the same phases in `incidentflow_platform_api_knowledge_upser
   warning "dashboard default namespace=… was not applied". A
   `variables.namespace` passed by the caller always wins (and is still
   guarded).
+
+### Argo CD (2026-12-16)
+
+All Argo CD tools are read-only and call platform-api `/internal/mcp/argocd/*`.
+
+- `argocd_get_application_diff` (new): changed resources and fields from Argo
+  CD's own comparison (`managed-resources`: normalized live vs predicted/target
+  state). `data.summary` counts every analyzed resource (`analyzed`, `changed`,
+  `modified`, `missing`, `extra`, `prune_required`, `hooks_skipped`,
+  `changed_by_kind`) before limits; `data.resources[]` is sorted problems first
+  (missing, modified, extra) and each item has `change_type`, `sync_status`,
+  `health_status`, `requires_pruning` and `field_changes[{path, change, live,
+  desired, redacted}]`. Compact: 20 resources, 20 fields each, 48 KB; full:
+  200 / 100 / 256 KB. `data.truncation` says what was cut. Values are redacted
+  in platform-api (Secret/ConfigMap data, sensitive keys/env/annotations,
+  tokens, PEM, JWT). Against a platform-api without the route the tool returns
+  `INTEGRATION_UNAVAILABLE` ("platform-api must be upgraded first").
+- `argocd_get_application_resources`: `sync_status` comes from
+  `status.resources` (the resource tree has none): `Synced` / `OutOfSync` for
+  managed resources, `NotApplicable` for children and orphans, `Unknown` when
+  Argo CD did not say. New `management` (managed / child / orphaned / unknown),
+  `parent`, `live`. `data.summary` covers all resources before the limit;
+  problems are returned first. `status` is the v1 alias of `sync_status`.
+- `argocd_analyze_application`: `out_of_sync_resources`, `missing_resources`,
+  `prune_required`, `changed_resources` (from the compact diff), `revisions`
+  (`compared` vs `last_deployed`), `cause{established, category, explanation,
+  evidence}` — `established` is true only for proven runtime drift or a
+  desired-state change; `data_gaps` lists reads that failed.
+- `argocd_get_application`: `revisions`, `sync_policy`, `reconciled_at`,
+  `multi_source`; `include` sections come from one read; `last_operation`
+  carries `current_sync_status` so a Succeeded operation is never read as
+  "in sync now"; compact mode references the history entry instead of
+  repeating it.
+- `argocd_find_recent_deployments`: `mode` `latest` (default) or `history`
+  with `since`, `until`, `application`, `cursor`; `data.next_cursor`. Against
+  an older platform-api, history filters are ignored with a warning.
+- `argocd_connection_health`: checks are `ok` / `failed` / `skipped` /
+  `warning` / `unknown`; adds `resource_tree_permission`, `diff_permission`,
+  `projects_permission` and `capabilities.diff.available`.
+- Errors: 401 → `INTEGRATION_UNAVAILABLE`, 403 (also nonexistent app, kept
+  ambiguous) → `PERMISSION_DENIED`, 404 → `NOT_FOUND`, 429 → `RATE_LIMITED`,
+  timeout → `TIMEOUT`, 5xx / malformed / too large → `UPSTREAM_ERROR`.
+  A malformed platform-api response is `UPSTREAM_ERROR`, never
+  `INVALID_ARGUMENT`. `error.code` and the recorded failure code are the same.
+- Metric `incidentflow_mcp_tool_response_bytes{tool}`; platform-api adds
+  `incidentflow_platform_api_argocd_upstream_duration_seconds{operation,outcome}`,
+  `incidentflow_platform_api_argocd_upstream_response_bytes{operation}` and
+  `incidentflow_platform_api_argocd_mcp_resources_analyzed{operation}`.
 
 ### Logs
 
