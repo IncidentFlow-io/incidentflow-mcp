@@ -1,5 +1,6 @@
 """Observability metrics coverage for HTTP/MCP middleware."""
 
+import json
 import logging
 import re
 
@@ -444,3 +445,65 @@ def test_tool_duration_and_error_metrics_recorded_on_error(
         payload,
     )
     assert "mcp_tool_errors_total{" in payload
+
+
+def test_mcp_protocol_rejection_and_legacy_handshake(
+    auth_client: TestClient, valid_auth_headers: dict[str, str], caplog
+) -> None:
+    caplog.set_level(logging.INFO, logger="incidentflow_mcp.observability.middleware")
+    offered = "2026-07-28"
+    headers = {
+        **valid_auth_headers,
+        "accept": "application/json, text/event-stream",
+        "mcp-protocol-version": offered,
+    }
+    with auth_client:
+        initialized = auth_client.post(
+            "/mcp",
+            headers=headers,
+            json={
+                "jsonrpc": "2.0",
+                "method": "initialize",
+                "id": 1,
+                "params": {
+                    "protocolVersion": offered,
+                    "capabilities": {},
+                    "clientInfo": {"name": "protocol-regression", "version": "1"},
+                },
+            },
+        )
+        assert initialized.status_code == 200
+        response_line = next(
+            line for line in initialized.text.splitlines() if '"protocolVersion"' in line
+        )
+        negotiated = json.loads(response_line.removeprefix("data: ").strip())["result"][
+            "protocolVersion"
+        ]
+        assert negotiated == "2025-11-25"
+        assert any(
+            getattr(record, "negotiated_protocol_version", None) == negotiated
+            for record in caplog.records
+        )
+        assert "mcp-session-id" not in initialized.headers
+
+        request = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+        rejected = auth_client.post("/mcp", headers=headers, json=request)
+        assert rejected.status_code == 400
+        assert "Unsupported protocol version" in rejected.json()["error"]["message"]
+        record = next(
+            record
+            for record in caplog.records
+            if getattr(record, "rejection_reason", None) == "unsupported_protocol_version"
+        )
+        assert record.levelname == "INFO"
+        assert record.rpc_method == "tools/list"
+        assert record.mcp_protocol_version == offered
+        assert record.session_present is False and record.request_id
+
+        headers["mcp-protocol-version"] = negotiated
+        notification = auth_client.post(
+            "/mcp", headers=headers, json={"jsonrpc": "2.0", "method": "notifications/initialized"}
+        )
+        assert notification.status_code == 202
+        accepted = auth_client.post("/mcp", headers=headers, json=request)
+        assert accepted.status_code == 200 and '"tools"' in accepted.text

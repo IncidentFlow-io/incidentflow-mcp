@@ -260,9 +260,25 @@ class K8sServicesData(_K8sCollection):
     services: list[Any] = Field(default_factory=list)
 
 
+class K8sPodLogCoverage(BaseModel):
+    """Coverage of the Kubernetes response before MCP compaction."""
+
+    model_config = _STRICT
+    status: Literal["unknown", "bounded", "available_logs"]
+    since_minutes: int | None = None
+    container: str | None = None
+    tail_lines: int | None = None
+    returned_lines: int | None = None
+    line_limit_reached: bool | None = None
+    byte_truncated: bool | None = None
+    first_timestamp: str | None = None
+    last_timestamp: str | None = None
+
+
 class K8sPodLogsData(_K8sCommandBase):
     """`k8s_get_pod_logs` — raw `logs` (compact=false) or filtered `lines`."""
 
+    coverage: K8sPodLogCoverage | None = None
     logs: str | None = None
     lines: list[str] | None = None
     highlighted_line_indices: list[int] | None = None

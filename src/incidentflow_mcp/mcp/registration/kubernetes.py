@@ -686,6 +686,12 @@ def register_kubernetes_tools(
             integration_context=guard if isinstance(guard, ResolvedIntegrationContext) else None,
         )
         payload = json.loads(raw)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if isinstance(data, dict) and isinstance(data.get("logs"), str):
+            # Old agent versions silently ignore the range filter. An absent
+            # coverage observation cannot establish that the range was applied.
+            data.setdefault("coverage", {"status": "unknown", "since_minutes": since_minutes})
+
         return _with_integration_context(
             _compact_log_payload(
                 payload,

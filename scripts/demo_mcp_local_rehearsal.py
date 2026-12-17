@@ -228,8 +228,12 @@ class StubPlatform:
             )
         if path == f"/internal/v1/integrations/logs/sources/{LOG_SOURCE_ID}/health":
             return JSONResponse(
-                {"healthy": True, "status": "connected", "reason": "ok",
-                 "last_successful_test_at": None}
+                {
+                    "healthy": True,
+                    "status": "connected",
+                    "reason": "ok",
+                    "last_successful_test_at": None,
+                }
             )
         if path == "/internal/v1/integrations/logs/sources":
             # The platform answers with a bare list (response_model=list[LogSourceView]).

@@ -428,7 +428,7 @@ async def run_tool_with_structured_errors(
                         "message": f"Output contract violation in {tool.name}",
                         "retryable": False,
                     },
-                    str(envelope["request_id"]),
+                    str(envelope.get("request_id", "")) if isinstance(envelope, dict) else "",
                 )
     try:
         _observe_integration_health(tool.name, result)

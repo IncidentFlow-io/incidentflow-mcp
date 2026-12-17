@@ -40,7 +40,7 @@ import statistics
 import sys
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import asdict, dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -627,9 +627,7 @@ def classify(
     return "PASS", None, ""
 
 
-async def run_tools(
-    client: McpClient, namespace: str, seed: Ctx | None = None
-) -> dict[str, Any]:
+async def run_tools(client: McpClient, namespace: str, seed: Ctx | None = None) -> dict[str, Any]:
     listed = await client.rpc("tools/list", {})
     if listed.auth_error or listed.transport_error or not isinstance(listed.result, dict):
         raise SystemExit(
@@ -765,7 +763,11 @@ async def run_load(
         deadline = time.perf_counter() + seconds
         mix = itertools.cycle(tools)
 
-        async def worker(level: LoadLevel = level, deadline: float = deadline) -> None:
+        async def worker(
+            level: LoadLevel = level,
+            deadline: float = deadline,
+            mix: Iterator[str] = mix,
+        ) -> None:
             nonlocal total
             while time.perf_counter() < deadline and total < max_calls:
                 total += 1

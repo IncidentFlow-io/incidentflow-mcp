@@ -220,7 +220,8 @@ def _from_platform[M: BaseModel](model: type[M], payload: dict[str, Any]) -> M:
     try:
         return model.model_validate(_contract_fields(model, payload))
     except ValidationError as exc:
-        first = exc.errors()[0] if exc.errors() else {}
+        errors = exc.errors()
+        first: dict[str, Any] = dict(errors[0]) if errors else {}
         location = ".".join(str(part) for part in first.get("loc", ())) or "payload"
         raise UpstreamResponseError(
             f"platform-api returned an investigation payload this server cannot read "
