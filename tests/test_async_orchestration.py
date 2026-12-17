@@ -2377,3 +2377,34 @@ async def test_k8s_analyze_workload_runs_independent_agent_commands_concurrently
         clear_current_auth_context()
 
     assert state["peak"] == 3
+
+
+def test_pod_log_coverage_survives_compaction_without_changing_truncation() -> None:
+    from incidentflow_mcp.tools.output_models import K8sPodLogsData
+
+    payload = {
+        "status": "succeeded",
+        "data": {
+            "logs": "warning first\ndebug filtered\n",
+            "truncated": False,
+            "coverage": {
+                "status": "bounded",
+                "since_minutes": 180,
+                "returned_lines": 2,
+                "line_limit_reached": True,
+                "byte_truncated": False,
+            },
+        },
+    }
+
+    for compact in (True, False):
+        result = _compact_log_payload(
+            payload, level=None, contains=None, exclude=None, compact=compact
+        )
+        typed = K8sPodLogsData.model_validate(result["data"])
+        assert typed.truncated is False
+        assert typed.coverage is not None
+        assert typed.coverage.returned_lines == 2 and typed.coverage.line_limit_reached
+        assert typed.coverage.byte_truncated is False
+        if compact:
+            assert typed.returned_line_count == 1

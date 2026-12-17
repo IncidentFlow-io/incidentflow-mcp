@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from pydantic import AliasChoices, BaseModel, BeforeValidator, Field
 
 # Supported aliases for runtime settings and build provenance.
-_ENVIRONMENT_ALIASES = {
+_ENVIRONMENT_ALIASES: dict[str, "RuntimeEnvironment"] = {
     "dev": "dev",
     "development": "dev",
     "local": "dev",

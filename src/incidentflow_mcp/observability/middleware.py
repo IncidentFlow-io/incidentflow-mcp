@@ -121,6 +121,9 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
         status_code = 500
         response: Response | None = None
         response_tool_event: dict[str, Any] | None = None
+        rejection_reason: str | None = None
+        negotiated_protocol_version: str | None = None
+        rpc_method = _rpc_method(payload) if route == "/mcp" and method == "POST" else None
         _otel_span = None
         _otel_token = None
         _tool_event_token = start_tool_event_context() if is_call_tool else None
@@ -139,6 +142,10 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
                         _otel_span.set_status(StatusCode.OK)
                 except Exception:
                     pass
+            if route == "/mcp" and status_code in {400, 404, 405, 406, 415}:
+                response, rejection_reason = await _capture_transport_rejection(response)
+            if rpc_method == "initialize" and status_code == 200:
+                response, negotiated_protocol_version = await _capture_negotiated_version(response)
             if is_call_tool:
                 response, response_tool_event = await _capture_mcp_tool_response_event(
                     response=response,
@@ -277,6 +284,10 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
                 workspace_id=workspace_id,
                 protocol_version=_header_token(request.headers.get("mcp-protocol-version")),
                 client=_header_token(request.headers.get("user-agent"), first_word=True),
+                rpc_method=rpc_method,
+                negotiated_protocol_version=negotiated_protocol_version,
+                session_present=session_mode == "header" if route == "/mcp" else None,
+                rejection_reason=rejection_reason,
             )
             if is_call_tool:
                 self._log_mcp_tool(
@@ -322,6 +333,10 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
         workspace_id: str | None,
         protocol_version: str | None = None,
         client: str | None = None,
+        rpc_method: str | None = None,
+        negotiated_protocol_version: str | None = None,
+        session_present: bool | None = None,
+        rejection_reason: str | None = None,
     ) -> None:
         base_fields = compact_log_fields(
             http_method=method,
@@ -344,7 +359,14 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
                 ),
             )
         elif status_code >= 400:
-            logger.warning(
+            # Clients that offer a newer MCP revision retry with the legacy
+            # handshake after this 400; it is negotiation, not a failure.
+            log = (
+                logger.info
+                if rejection_reason == "unsupported_protocol_version"
+                else logger.warning
+            )
+            log(
                 "http_request_failed",
                 extra=compact_log_fields(
                     **base_fields,
@@ -352,13 +374,26 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
                     # version") are only diagnosable with the client's version and name.
                     mcp_protocol_version=protocol_version,
                     http_client=client,
+                    rpc_method=rpc_method,
+                    session_present=session_present,
+                    validation_error_type=rejection_reason,
+                    rejection_reason=rejection_reason,
                     error_code=f"http_{status_code}",
                     error_type="HTTPClientError",
                     log_message=f"HTTP request failed with status {status_code}",
                 ),
             )
         else:
-            logger.info("http_request_completed", extra=base_fields)
+            logger.info(
+                "http_request_completed",
+                extra=compact_log_fields(
+                    **base_fields,
+                    rpc_method=rpc_method,
+                    mcp_protocol_version=protocol_version,
+                    negotiated_protocol_version=negotiated_protocol_version,
+                    session_present=session_present,
+                ),
+            )
             if duration_ms >= self._http_slow_request_threshold_ms:
                 logger.warning(
                     "http_request_slow",
@@ -553,6 +588,67 @@ async def _extract_payload(request: Request) -> Any:
         return await request.json()
     except Exception:
         return None
+
+
+def _rpc_method(payload: Any) -> str:
+    method = payload.get("method") if isinstance(payload, dict) else None
+    if isinstance(method, str) and method in {
+        "initialize",
+        "notifications/initialized",
+        "notifications/cancelled",
+        "ping",
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/read",
+        "prompts/list",
+        "prompts/get",
+    }:
+        return method
+    return "other" if isinstance(method, str) else "missing"
+
+
+async def _buffer_response(response: Response) -> tuple[Response, bytes]:
+    body = await _response_body(response)
+    rebuilt = Response(body, status_code=response.status_code, background=response.background)
+    rebuilt.raw_headers = response.raw_headers
+    return rebuilt, body
+
+
+async def _capture_negotiated_version(response: Response) -> tuple[Response, str | None]:
+    content_type = response.headers.get("content-type", "")
+    if "application/json" not in content_type and "text/event-stream" not in content_type:
+        return response, None
+    rebuilt, body = await _buffer_response(response)
+    payload = _mcp_json_payload_from_body(body=body, content_type=content_type)
+    result = payload.get("result") if isinstance(payload, dict) else None
+    version = result.get("protocolVersion") if isinstance(result, dict) else None
+    if isinstance(version, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", version):
+        return rebuilt, version
+    return rebuilt, None
+
+
+async def _capture_transport_rejection(response: Response) -> tuple[Response, str | None]:
+    if "application/json" not in response.headers.get("content-type", ""):
+        return response, None
+    rebuilt, body = await _buffer_response(response)
+    payload = _mcp_json_payload_from_body(body=body, content_type="application/json")
+    error = payload.get("error") if isinstance(payload, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    if not isinstance(message, str):
+        return rebuilt, None
+    for prefix, reason in (
+        ("Bad Request: Unsupported protocol version:", "unsupported_protocol_version"),
+        ("Bad Request: Missing session ID", "missing_session"),
+        ("Not Found: Invalid or expired session ID", "invalid_or_expired_session"),
+        ("Parse error:", "json_parse_error"),
+        ("Validation error:", "invalid_json_rpc"),
+        ("Not Acceptable:", "invalid_accept"),
+        ("Unsupported Media Type:", "invalid_content_type"),
+    ):
+        if message.startswith(prefix):
+            return rebuilt, reason
+    return rebuilt, None
 
 
 async def _capture_mcp_tool_response_event(

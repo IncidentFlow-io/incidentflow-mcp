@@ -534,3 +534,40 @@ def test_alerts_without_resource_labels_still_differ_by_instance() -> None:
     assert alerts[0] is not None and alerts[1] is not None
     assert alerts[0].fingerprint != alerts[1].fingerprint
     assert "192.0.2" not in (alerts[0].fingerprint or "")
+
+
+def _plain_alert(ts: str, name: str, summary: str) -> dict[str, Any]:
+    return {
+        "ts": ts,
+        "text": (
+            f"*FIRING* {name}\n*Severity:* warning\n*Cluster:* incidentflow\n"
+            f"*Environment:* shared\n\n{summary}\n*Started:* 2026-12-15 13:07:10 UTC"
+        ),
+    }
+
+
+def test_alerts_with_only_cluster_and_environment_differ_by_node_or_instance() -> None:
+    """Regression (DEV re-check): the environment label is always present, so the
+    'nothing distinguishes' fallback never ran and these merged across nodes."""
+
+    texts = [
+        _plain_alert("1797340361.1", "HighCPUUsage", "High CPU usage on 192.0.2.10:9100"),
+        _plain_alert("1797340362.1", "HighCPUUsage", "High CPU usage on 192.0.2.11:9100"),
+        _plain_alert("1797318508.1", "InstanceDown", "Instance incidentflow-worker-1 is down"),
+        _plain_alert("1797318509.1", "InstanceDown", "Instance incidentflow-worker-2 is down"),
+    ]
+    alerts = [
+        slack_alerts._parse_alert_message(
+            message=message,
+            channel_id="C1",
+            channel_name="alerts",
+            permalink=None,
+            include_raw=False,
+        )
+        for message in texts
+    ]
+    fingerprints = {alert.fingerprint for alert in alerts if alert is not None}
+
+    assert len(fingerprints) == 4
+    assert alerts[2] is not None and alerts[2].labels.get("node") == "incidentflow-worker-1"
+    assert all("192.0.2" not in (alert.fingerprint or "") for alert in alerts if alert)

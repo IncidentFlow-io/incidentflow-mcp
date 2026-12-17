@@ -20,7 +20,9 @@ from collections.abc import Mapping
 from types import MethodType
 from typing import Any
 
+import jsonschema
 from jsonschema import Draft202012Validator, FormatChecker
+from jsonschema import exceptions as jsonschema_exceptions
 from mcp.server.fastmcp import FastMCP
 from mcp.shared.exceptions import UrlElicitationRequiredError
 from mcp.types import CallToolResult, TextContent
@@ -426,7 +428,7 @@ async def run_tool_with_structured_errors(
                         "message": f"Output contract violation in {tool.name}",
                         "retryable": False,
                     },
-                    str(envelope["request_id"]),
+                    str(envelope.get("request_id", "")) if isinstance(envelope, dict) else "",
                 )
     try:
         _observe_integration_health(tool.name, result)
@@ -510,10 +512,68 @@ def _observe_response_size(tool_name: str, payload: Any) -> None:
     mcp_tool_response_bytes.labels(tool=tool_name).observe(size)
 
 
+class _CachedSchemaValidation:
+    """Drop-in for the ``jsonschema`` module inside the MCP SDK's lowlevel server.
+
+    The SDK calls ``jsonschema.validate(instance, schema)`` on every successful tool
+    call (output against ``outputSchema``). ``validate`` re-checks the schema against the
+    meta-schema each time, which also rebuilds the ``iri`` format grammar: about 30 ms
+    of CPU per call for our envelope schemas. Tool schemas are fixed after startup, so
+    each one is checked once here and its validator reused. Results are the same: same
+    validator class (``validator_for``), no format checker, ``best_match`` error.
+    """
+
+    ValidationError = jsonschema.ValidationError
+    _MAX_ENTRIES = 512
+
+    def __init__(self) -> None:
+        self._validators: dict[int, tuple[Any, Any]] = {}
+
+    def validator(self, schema: Any) -> Any:
+        cached = self._validators.get(id(schema))
+        if cached is not None and cached[0] is schema:
+            return cached[1]
+        cls = jsonschema.validators.validator_for(schema)
+        cls.check_schema(schema)
+        validator = cls(schema)
+        if len(self._validators) >= self._MAX_ENTRIES:
+            self._validators.clear()
+        # Keep the schema object alive with its validator so the id stays unique.
+        self._validators[id(schema)] = (schema, validator)
+        return validator
+
+    def validate(self, instance: Any, schema: Any) -> None:
+        error = jsonschema_exceptions.best_match(self.validator(schema).iter_errors(instance))
+        if error is not None:
+            raise error
+
+
+_SDK_SCHEMA_VALIDATION = _CachedSchemaValidation()
+
+
+def install_cached_sdk_schema_validation() -> bool:
+    """Point the SDK lowlevel server at the cached validation. Idempotent.
+
+    Returns False (and changes nothing) if this SDK version validates differently.
+    """
+
+    from mcp.server.lowlevel import server as lowlevel_server
+
+    current = getattr(lowlevel_server, "jsonschema", None)
+    if current is _SDK_SCHEMA_VALIDATION:
+        return True
+    if current is not jsonschema:
+        logger.warning("mcp_sdk_schema_validation_cache_skipped")
+        return False
+    lowlevel_server.jsonschema = _SDK_SCHEMA_VALIDATION  # type: ignore[assignment]
+    return True
+
+
 def harden_fastmcp_tool_contracts(
     mcp: FastMCP, *, output_validation_mode: OutputValidationMode = "off"
 ) -> None:
     """Publish strict schemas and configure optional full envelope validation."""
+    install_cached_sdk_schema_validation()
     tool_manager = getattr(mcp, "_tool_manager", None)
     if tool_manager is None or not hasattr(tool_manager, "list_tools"):
         raise UnsupportedFastMCPVersionError(

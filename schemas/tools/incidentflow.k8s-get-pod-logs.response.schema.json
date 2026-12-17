@@ -39,6 +39,112 @@
         }
       },
       "type": "object"
+    },
+    "K8sPodLogCoverage": {
+      "additionalProperties": false,
+      "description": "Coverage of the Kubernetes response before MCP compaction.",
+      "properties": {
+        "byte_truncated": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "container": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "first_timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "last_timestamp": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "line_limit_reached": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "returned_lines": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "since_minutes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "status": {
+          "enum": [
+            "unknown",
+            "bounded",
+            "available_logs"
+          ],
+          "type": "string"
+        },
+        "tail_lines": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "status"
+      ],
+      "type": "object"
     }
   },
   "$id": "https://incidentflow.io/schemas/tools/incidentflow.k8s-get-pod-logs.response.schema.json",
@@ -83,6 +189,17 @@
               "anyOf": [
                 {
                   "$ref": "#/$defs/ClusterConnection"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "coverage": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/K8sPodLogCoverage"
                 },
                 {
                   "type": "null"
