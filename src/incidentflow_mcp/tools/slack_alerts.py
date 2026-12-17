@@ -375,8 +375,9 @@ def _alert_fingerprint(alert: SlackAlertMessage) -> str:
         f"instance-{_short_hash(instance)}" if instance and not labels.get("node") else "",
         alert.monitoring_job or "",
     ]
-    if not any(parts[1:]) or (alert.alert_count or 0) > 1:
-        # Nothing tells resources apart (or an unsplit group): the text has to.
+    if not any(parts[3:]) or (alert.alert_count or 0) > 1:
+        # No resource label (cluster and environment name no resource) or an
+        # unsplit group: the text has to tell alerts apart.
         parts.append(alert.summary[:80])
     return "|".join(str(part).strip().lower() for part in parts if str(part).strip())
 
@@ -633,11 +634,14 @@ _BLOCK_END_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _NODE_IN_TEXT_RE = re.compile(
-    r"\b(?:node|of|on)\s+`?([a-z0-9][a-z0-9-]*-(?:master|worker|node|control-plane|cp)"
+    r"\b(?:node|of|on|instance)\s+`?([a-z0-9][a-z0-9-]*-(?:master|worker|node|control-plane|cp)"
     r"(?:-[a-z0-9]+)*)`?",
     re.IGNORECASE,
 )
-_INSTANCE_IN_TEXT_RE = re.compile(r"\binstance\s+`?([\w.:-]+:\d+)`?", re.IGNORECASE)
+# "Instance 10.0.0.5:9100 is down", "High CPU usage on 10.0.0.5:9100".
+_INSTANCE_IN_TEXT_RE = re.compile(
+    r"\b(?:instance|on)\s+`?([A-Za-z0-9][\w.-]*:\d+)`?", re.IGNORECASE
+)
 
 
 def _node_from_text(text: str) -> str | None:
