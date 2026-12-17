@@ -8,9 +8,11 @@ import uuid
 from collections.abc import Callable
 from typing import Annotated, Any
 
+import httpx
 from pydantic import Field
 
 from incidentflow_mcp.mcp.context import ToolRegistrationContext
+from incidentflow_mcp.mcp.errors import ResourceNotFoundError
 from incidentflow_mcp.mcp.input_types import ExecutionMode, ResponseMode
 from incidentflow_mcp.mcp.services.async_jobs import (
     TERMINAL_JOB_STATUSES,
@@ -106,17 +108,33 @@ def register_async_tools(
             except ValueError:
                 raise ValueError(
                     "incident_id must be an IncidentFlow incident UUID such as "
-                    "'3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f'"
+                    "'3f2b8c1e-4d5a-4b6c-9e7f-0a1b2c3d4e5f'. "
+                    f"'{incident_id.strip()[:80]}' looks like a knowledge record id (a "
+                    "historical incident from knowledge search): read it with "
+                    "knowledge_get(document_id=...). Knowledge results name a real "
+                    "incident in metadata.incidentflow_incident_id."
                 ) from None
             incidents_client = PlatformIncidentsClient(settings, bearer_token=bearer_token)
             timeline = None
-            if include_timeline:
-                incident, timeline = await asyncio.gather(
-                    incidents_client.get(incident_id),
-                    incidents_client.get_timeline(incident_id),
-                )
-            else:
-                incident = await incidents_client.get(incident_id)
+            try:
+                if include_timeline:
+                    incident, timeline = await asyncio.gather(
+                        incidents_client.get(incident_id),
+                        incidents_client.get_timeline(incident_id),
+                    )
+                else:
+                    incident = await incidents_client.get(incident_id)
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code != 404:
+                    raise
+                # Knowledge results carry UUIDs too (ui_id, point_id): say which tool
+                # reads them instead of a bare "Incident not found".
+                raise ResourceNotFoundError(
+                    f"No IncidentFlow incident has id {incident_id}. If the id came from "
+                    "knowledge search (ui_id, entry_id or point_id), it is a knowledge "
+                    "record: read it with knowledge_get. Only "
+                    "metadata.incidentflow_incident_id names an incident."
+                ) from None
             result: IncidentSummaryOutput = incident_summary_from_platform(
                 input_data, incident, timeline
             )

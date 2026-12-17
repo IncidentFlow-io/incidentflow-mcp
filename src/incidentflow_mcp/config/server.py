@@ -10,6 +10,16 @@ class ServerSettings(BaseModel):
         le=100_000,
         description="Optional per-process Uvicorn connection/task cap",
     )
+    uvicorn_timeout_keep_alive_seconds: int = Field(
+        default=3700,
+        ge=1,
+        le=86_400,
+        description=(
+            "Idle keep-alive timeout. Above the Istio sidecar's 1 h inbound idle timeout so "
+            "the sidecar never reuses a connection Uvicorn just closed (a 503 reset); "
+            "Uvicorn's default is 5 s."
+        ),
+    )
     log_level: str = Field(default="info", description="Logging level")
     log_format: str = Field(
         default="text",

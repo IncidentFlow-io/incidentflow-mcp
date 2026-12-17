@@ -166,6 +166,8 @@ _PROBLEM_HEALTH = frozenset({"Degraded", "Missing", "Unknown", "Suspended", "Pro
 def _is_problem_resource(resource: Any) -> bool:
     if not isinstance(resource, dict):
         return False
+    if resource.get("hook"):
+        return resource.get("health_status") in _PROBLEM_HEALTH
     return (
         resource.get("sync_status") == "OutOfSync"
         or bool(resource.get("requires_pruning"))
@@ -195,7 +197,9 @@ def _resource_summary(resources: list[Any]) -> dict[str, Any]:
     }
 
 
-def _compact_resources_payload(payload: dict[str, Any], *, resource_limit: int) -> dict[str, Any]:
+def _compact_resources_payload(
+    payload: dict[str, Any], *, resource_limit: int, response_mode: ResponseMode = "compact"
+) -> dict[str, Any]:
     compact = dict(payload)
     resources = compact.get("resources")
     if not isinstance(resources, list):
@@ -209,7 +213,7 @@ def _compact_resources_payload(payload: dict[str, Any], *, resource_limit: int) 
     compact["resources"] = ordered[:resource_limit]
     compact["returned"] = min(total, resource_limit)
     compact["total"] = compact.get("total", total)
-    compact["response_mode"] = "compact"
+    compact["response_mode"] = response_mode
     if total > resource_limit:
         compact["truncated"] = True
         _append_warning(
@@ -346,8 +350,8 @@ async def argocd_get_application_resources(
     response_mode: ResponseMode = "compact",
 ) -> ArgoCDOutput:
     payload = await client.get_application_resources(name=name, integration_id=integration_id)
-    if response_mode == "compact":
-        payload = _compact_resources_payload(payload, resource_limit=limit)
+    # limit applies in both modes: full mode used to ignore it and return every resource.
+    payload = _compact_resources_payload(payload, resource_limit=limit, response_mode=response_mode)
     return ArgoCDOutput.from_platform(payload)
 
 

@@ -606,6 +606,50 @@ async def test_k8s_connection_health_leaves_logs_permission_unknown_without_pods
 
 
 @pytest.mark.asyncio
+async def test_k8s_connection_health_finds_a_pod_in_another_namespace_for_logs() -> None:
+    """Regression (DEV audit): the first namespace had no pods, so get_logs stayed
+    unknown although k8s_list_pods saw 16 pods and k8s_get_pod_logs worked."""
+
+    client = FakeK8sHealthClient(
+        [{"cluster_id": "cluster_prod", "name": "incidentflow-dev", "connected": True}],
+        {
+            ("k8s.list_namespaces", ""): {
+                "status": "succeeded",
+                "data": {"namespaces": [{"name": "default"}, {"name": "incidentflow-dev"}]},
+            },
+            ("k8s.list_pods", "default"): {"status": "succeeded", "data": {"pods": []}},
+            ("k8s.list_events", "default"): {"status": "succeeded", "data": {"events": []}},
+            ("k8s.list_deployments", "default"): {
+                "status": "succeeded",
+                "data": {"deployments": []},
+            },
+            ("k8s.list_services", "default"): {"status": "succeeded", "data": {"services": []}},
+            ("k8s.list_pods", "incidentflow-dev"): {
+                "status": "succeeded",
+                "data": {
+                    "pods": [
+                        {"name": "job-1", "namespace": "incidentflow-dev", "phase": "Succeeded"},
+                        {"name": "api-1", "namespace": "incidentflow-dev", "phase": "Running"},
+                    ]
+                },
+            },
+            ("k8s.get_pod_logs", "incidentflow-dev"): {
+                "status": "succeeded",
+                "data": {"logs": "ok"},
+            },
+        },
+    )
+
+    payload = await _k8s_connection_health_payload(client=client, bearer_token="token")
+
+    assert payload["permissions"]["get_logs"] is True
+    logs_calls = [
+        params for action, params in client.dispatch_calls if action == "k8s.get_pod_logs"
+    ]
+    assert logs_calls and logs_calls[0]["pod"] == "api-1"  # the Running pod
+
+
+@pytest.mark.asyncio
 async def test_k8s_connection_health_reports_degraded_when_dispatch_fails() -> None:
     client = FailingK8sDispatchClient(
         [{"cluster_id": "cluster_prod", "name": "prod", "connected": True}]

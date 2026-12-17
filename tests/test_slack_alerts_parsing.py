@@ -358,3 +358,179 @@ async def test_failed_permalink_does_not_lose_the_alerts(error: Exception) -> No
     result = await fetch_slack_alerts(channel="alerts", limit=10, client=fake)
 
     assert [alert.permalink is None for alert in result.alerts] == [False, True, False]
+
+
+# Grafana-managed alert template used for node alerts (#incidentflow-infra-alerts):
+# one header, then one "description / Started [/ Ended]" block per alert.
+def _node_block(node: str, ip: str, percent: int, started: str, ended: str | None = None) -> str:
+    block = (
+        f"The provider withholds {percent}% of the CPU of {node}\n"
+        f"Instance {ip}:9100. Probes time out and requests are slow although\n"
+        "the node looks idle.\n\n"
+        f"*Started:* {started}"
+    )
+    return block + (f"\n*Ended:* {ended}" if ended else "")
+
+
+def _node_alert(status: str, *blocks: str) -> str:
+    emoji = ":large_orange_circle:" if status == "FIRING" else ":white_check_mark:"
+    header = (
+        f"{emoji} {status} · NodeCPUNotDelivered\n"
+        "*Severity:* `warning`\n*Cluster:* `incidentflow`\n*Environment:* `shared`\n"
+    )
+    if len(blocks) > 1:
+        header += f"*Alerts:* {len(blocks)}\n"
+    return header + "\n" + "\n\n".join(blocks)
+
+
+WORKER_1 = ("incidentflow-worker-1", "192.0.2.11")
+WORKER_2 = ("incidentflow-worker-2", "192.0.2.12")
+MASTER_1 = ("incidentflow-master-1", "192.0.2.10")
+
+
+@pytest.mark.asyncio
+async def test_node_alerts_of_different_nodes_are_not_merged() -> None:
+    """Regression: all nodes shared fingerprint 'nodecpunotdelivered|incidentflow', so
+    master-1 RESOLVED hid worker-2 FIRING."""
+
+    client = FakeChannelsClient(
+        {
+            "C_INFRA": [
+                # newest first, as Slack returns history
+                {
+                    "ts": "1797400000.000300",
+                    "text": _node_alert(
+                        "RESOLVED",
+                        _node_block(
+                            *MASTER_1, 20, "2026-12-16 21:32:10 UTC", "2026-12-16 21:34:10 UTC"
+                        ),
+                    ),
+                },
+                {
+                    "ts": "1797399000.000200",
+                    "text": _node_alert(
+                        "FIRING", _node_block(*MASTER_1, 20, "2026-12-16 21:32:10 UTC")
+                    ),
+                },
+                {
+                    "ts": "1797398000.000100",
+                    "text": _node_alert(
+                        "FIRING", _node_block(*WORKER_2, 33, "2026-12-16 15:43:10 UTC")
+                    ),
+                },
+            ]
+        }
+    )
+
+    result = await fetch_slack_alerts(channel="infra", limit=10, client=client)
+
+    by_node = {alert.labels["node"]: alert for alert in result.alerts}
+    assert set(by_node) == {"incidentflow-master-1", "incidentflow-worker-2"}
+    assert by_node["incidentflow-master-1"].status == "resolved"
+    assert by_node["incidentflow-master-1"].occurrences == 2
+    assert by_node["incidentflow-worker-2"].status == "firing"
+    assert by_node["incidentflow-worker-2"].occurrences == 1
+    assert len({alert.fingerprint for alert in result.alerts}) == 2
+    assert all(alert.labels["environment"] == "shared" for alert in result.alerts)
+
+
+@pytest.mark.asyncio
+async def test_grouped_notification_is_split_per_node_with_own_status() -> None:
+    """A FIRING group may carry an alert that already ended: that one is resolved."""
+
+    text = _node_alert(
+        "FIRING",
+        _node_block(*WORKER_2, 33, "2026-12-16 23:52:10 UTC"),
+        _node_block(*WORKER_1, 20, "2026-12-16 23:48:10 UTC", "2026-12-17 03:29:10 UTC"),
+    )
+    client = FakeChannelsClient({"C_INFRA": [{"ts": "1797480000.000100", "text": text}]})
+
+    result = await fetch_slack_alerts(channel="infra", limit=10, client=client, deduplicate=False)
+
+    assert len(result.alerts) == 2
+    by_node = {alert.labels["node"]: alert for alert in result.alerts}
+    worker_2 = by_node["incidentflow-worker-2"]
+    worker_1 = by_node["incidentflow-worker-1"]
+    assert worker_2.status == "firing" and worker_2.ended_at is None
+    assert worker_1.status == "resolved"
+    assert worker_1.ended_at == "2026-12-17T03:29:10+00:00"
+    assert worker_1.started_at == "2026-12-16T23:48:10+00:00"
+    assert "33%" in worker_2.summary and "20%" in worker_1.summary
+    assert worker_1.alert_count == worker_2.alert_count == 1
+    assert worker_1.fingerprint != worker_2.fingerprint
+    assert {worker_1.alert_id, worker_2.alert_id} == {
+        "slack-1797480000.000100-1",
+        "slack-1797480000.000100-2",
+    }
+
+
+@pytest.mark.asyncio
+async def test_group_resolution_of_one_node_keeps_the_other_firing() -> None:
+    client = FakeChannelsClient(
+        {
+            "C_INFRA": [
+                {
+                    "ts": "1797490000.000200",
+                    "text": _node_alert(
+                        "FIRING",
+                        _node_block(*WORKER_2, 31, "2026-12-16 23:52:10 UTC"),
+                        _node_block(
+                            *WORKER_1, 22, "2026-12-16 23:48:10 UTC", "2026-12-17 03:29:10 UTC"
+                        ),
+                    ),
+                },
+                {
+                    "ts": "1797480000.000100",
+                    "text": _node_alert(
+                        "FIRING",
+                        _node_block(*WORKER_2, 33, "2026-12-16 23:52:10 UTC"),
+                        _node_block(*WORKER_1, 20, "2026-12-16 23:48:10 UTC"),
+                    ),
+                },
+            ]
+        }
+    )
+
+    result = await fetch_slack_alerts(channel="infra", limit=10, client=client)
+
+    by_node = {alert.labels["node"]: alert for alert in result.alerts}
+    assert by_node["incidentflow-worker-2"].status == "firing"
+    assert by_node["incidentflow-worker-1"].status == "resolved"
+    assert by_node["incidentflow-worker-1"].occurrences == 2
+
+
+@pytest.mark.asyncio
+async def test_instance_address_is_not_exposed_in_compact_mode() -> None:
+    text = _node_alert("FIRING", _node_block(*WORKER_1, 20, "2026-12-16 23:48:10 UTC"))
+    client = FakeChannelsClient({"C_INFRA": [{"ts": "1797480000.000100", "text": text}]})
+
+    compact = await fetch_slack_alerts(channel="infra", limit=10, client=client)
+    dumped = compact.model_dump_json()
+    assert "192.0.2.11" not in dumped
+    assert "instance_hash" not in dumped
+
+    raw = await fetch_slack_alerts(channel="infra", limit=10, client=client, include_raw=True)
+    assert raw.alerts[0].labels["instance"] == "192.0.2.11:9100"
+
+
+def test_alerts_without_resource_labels_still_differ_by_instance() -> None:
+    text_a = (
+        ":large_orange_circle: FIRING · HostDown\n*Cluster:* `c`\n\nInstance 192.0.2.1:9100 is down"
+    )
+    text_b = (
+        ":large_orange_circle: FIRING · HostDown\n*Cluster:* `c`\n\nInstance 192.0.2.2:9100 is down"
+    )
+    alerts = [
+        slack_alerts._parse_alert_message(
+            message={"ts": ts, "text": text},
+            channel_id="C",
+            channel_name=None,
+            permalink=None,
+            include_raw=False,
+        )
+        for ts, text in (("1.0", text_a), ("2.0", text_b))
+    ]
+
+    assert alerts[0] is not None and alerts[1] is not None
+    assert alerts[0].fingerprint != alerts[1].fingerprint
+    assert "192.0.2" not in (alerts[0].fingerprint or "")

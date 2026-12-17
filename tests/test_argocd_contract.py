@@ -461,3 +461,66 @@ async def test_successful_response_size_is_observed(harness: _Harness) -> None:
     await _call("argocd_get_application_diff", {"name": "app"})
 
     assert _count() == before + 1
+
+
+# --- transient connection resets -------------------------------------------------
+async def test_sidecar_connection_reset_is_retried_once() -> None:
+    """Regression (DEV audit): one diff returned 503 UC upstream_reset_before_response_started."""
+
+    from incidentflow_mcp.config import Settings
+    from incidentflow_mcp.platform_api.argocd_client import PlatformArgoCDClient
+
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(
+                503,
+                text="upstream connect error or disconnect/reset before headers. "
+                "reset reason: connection termination",
+                headers={"content-type": "text/plain"},
+            )
+        return httpx.Response(200, json={"ok": True, "application": {"name": "checkout"}})
+
+    client = PlatformArgoCDClient(
+        Settings(
+            _env_file=None,
+            platform_api_base_url="https://platform.example",
+            platform_api_internal_api_key="internal-token",
+            environment="test",
+            log_level="warning",
+        ),
+        workspace_id="ws-1",
+        transport=httpx.MockTransport(handler),
+    )
+
+    assert (await client.health())["ok"] is True
+    assert len(calls) == 2
+
+
+async def test_platform_api_json_503_is_not_retried() -> None:
+    from incidentflow_mcp.config import Settings
+    from incidentflow_mcp.platform_api.argocd_client import PlatformArgoCDClient
+
+    calls: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        return httpx.Response(503, json={"code": "unavailable", "message": "Argo CD is down"})
+
+    client = PlatformArgoCDClient(
+        Settings(
+            _env_file=None,
+            platform_api_base_url="https://platform.example",
+            platform_api_internal_api_key="internal-token",
+            environment="test",
+            log_level="warning",
+        ),
+        workspace_id="ws-1",
+        transport=httpx.MockTransport(handler),
+    )
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await client.health()
+    assert len(calls) == 1

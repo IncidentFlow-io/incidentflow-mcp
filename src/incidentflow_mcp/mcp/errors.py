@@ -80,6 +80,10 @@ def _upstream_http_message(status_code: int, body: Any) -> str:
     if isinstance(body, dict):
         upstream = body.get("message") or body.get("detail")
         if isinstance(upstream, str) and upstream.strip():
+            if status_code in (400, 422):
+                # The caller's argument was rejected: say what is wrong with it, without
+                # an "upstream failed" frame that reads like a server fault.
+                return upstream.strip()[:300]
             return f"Upstream request failed with HTTP {status_code}: {upstream.strip()[:300]}"
     return f"Upstream request failed with HTTP {status_code}"
 
@@ -135,11 +139,23 @@ class UpstreamResponseError(Exception):
     """
 
 
+class ResourceNotFoundError(Exception):
+    """A named resource does not exist; the message says what to use instead."""
+
+
 def map_exception(exc: Exception) -> dict[str, Any]:
     """Map an exception to canonical error fields ``{code, message, retryable, details}``.
 
     Messages never carry internal URLs, stack traces or exception reprs.
     """
+
+    if isinstance(exc, ResourceNotFoundError):
+        return {
+            "code": ErrorCode.NOT_FOUND,
+            "message": str(exc),
+            "retryable": False,
+            "details": None,
+        }
 
     if isinstance(exc, UpstreamResponseError):
         return {

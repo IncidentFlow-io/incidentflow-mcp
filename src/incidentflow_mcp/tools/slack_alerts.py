@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 from collections.abc import Iterable
@@ -91,6 +92,8 @@ class SlackAlertMessage(BaseModel):
     labels: dict[str, str] = Field(default_factory=dict)
     summary: str
     raw_text: str | None = None
+    # Instance address used for identity only; never serialized (it is an IP:port).
+    instance_hash: str | None = Field(default=None, exclude=True)
     # Commands (kubectl/helm/curl/...) extracted from the message regardless of
     # raw_text inclusion, so raw mode adds evidence without removing next steps.
     extracted_commands: list[str] = Field(default_factory=list)
@@ -354,16 +357,32 @@ def _alert_datetime(alert: SlackAlertMessage) -> str | None:
 
 
 def _alert_fingerprint(alert: SlackAlertMessage) -> str:
+    """Identity of one alert: its name plus every label that tells resources apart.
+
+    Node, instance and environment are part of it so that one node's RESOLVED
+    notification never closes another node's alert of the same name.
+    """
+
+    labels = alert.labels
+    instance = labels.get("instance") or alert.instance_hash
     parts = [
         alert.name or alert.alert_name or "unknown-alert",
         alert.cluster or "",
+        labels.get("environment", ""),
         alert.namespace or "",
         alert.workload or alert.pod or "",
+        labels.get("node", ""),
+        f"instance-{_short_hash(instance)}" if instance and not labels.get("node") else "",
         alert.monitoring_job or "",
     ]
-    if not any(parts[1:]):
+    if not any(parts[1:]) or (alert.alert_count or 0) > 1:
+        # Nothing tells resources apart (or an unsplit group): the text has to.
         parts.append(alert.summary[:80])
     return "|".join(str(part).strip().lower() for part in parts if str(part).strip())
+
+
+def _short_hash(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()[:10]
 
 
 def _merge_duplicate_alerts(alerts: list[SlackAlertMessage]) -> list[SlackAlertMessage]:
@@ -537,15 +556,22 @@ def _parse_alert_message(
         if status == "resolved"
         else None
     )
+    environment = _labelled_value(text, "environment", "env")
+    node = _labelled_value(text, "node", "nodename", "hostname") or _node_from_text(text)
+    instance = _labelled_value(text, "instance") or _instance_from_text(text)
     labels = {
         key: value
         for key, value in {
             "cluster": cluster,
+            "environment": environment,
             "namespace": namespace,
+            "node": node,
             "pod": pod,
             "container": container,
             "workload": workload,
             "severity": severity,
+            # The instance is usually an IP:port: shown only in raw mode.
+            "instance": instance if include_raw else None,
         }.items()
         if value
     }
@@ -593,10 +619,111 @@ def _parse_alert_message(
             thread_permalink=thread_permalink or permalink,
         ),
     )
+    alert.instance_hash = instance
     alert.fingerprint = _alert_fingerprint(alert)
     alert.first_seen = datetime_utc
     alert.last_seen = datetime_utc
     return alert
+
+
+# Grafana-style group messages repeat "<description> ... *Started:* x [*Ended:* y]"
+# once per alert under one header ("*Alerts:* 2").
+_BLOCK_END_RE = re.compile(
+    r"^\*?Started\*?:\*?[^\n]*(?:\n\*?Ended\*?:\*?[^\n]*)?$",
+    re.IGNORECASE | re.MULTILINE,
+)
+_NODE_IN_TEXT_RE = re.compile(
+    r"\b(?:node|of|on)\s+`?([a-z0-9][a-z0-9-]*-(?:master|worker|node|control-plane|cp)"
+    r"(?:-[a-z0-9]+)*)`?",
+    re.IGNORECASE,
+)
+_INSTANCE_IN_TEXT_RE = re.compile(r"\binstance\s+`?([\w.:-]+:\d+)`?", re.IGNORECASE)
+
+
+def _node_from_text(text: str) -> str | None:
+    match = _NODE_IN_TEXT_RE.search(text)
+    return match.group(1) if match else None
+
+
+def _instance_from_text(text: str) -> str | None:
+    match = _INSTANCE_IN_TEXT_RE.search(text)
+    return match.group(1) if match else None
+
+
+def _split_alert_blocks(text: str) -> tuple[str, list[str]]:
+    """Header and per-alert blocks of a grouped notification (one block if not grouped)."""
+
+    ends = list(_BLOCK_END_RE.finditer(text))
+    if len(ends) < 2:
+        return text, []
+    # The header (title and common labels) ends at the message's first blank line;
+    # each alert's own text may contain blank lines before its Started time.
+    first_block_start = text.find("\n\n")
+    if first_block_start < 0 or first_block_start > ends[0].start():
+        return text, []
+    header = text[:first_block_start]
+    blocks: list[str] = []
+    start = first_block_start
+    for match in ends:
+        block = text[start : match.end()].strip()
+        if block:
+            blocks.append(block)
+        start = match.end()
+    return header, blocks
+
+
+def _parse_alert_messages(
+    *,
+    message: dict[str, Any],
+    channel_id: str,
+    channel_name: str | None,
+    permalink: str | None,
+    include_raw: bool,
+    thread_permalink: str | None = None,
+) -> list[SlackAlertMessage]:
+    """One alert per resource: a grouped notification becomes one alert per block.
+
+    Each alert keeps its own status: a block with an Ended time inside a FIRING
+    group is resolved.
+    """
+
+    whole = _parse_alert_message(
+        message=message,
+        channel_id=channel_id,
+        channel_name=channel_name,
+        permalink=permalink,
+        include_raw=include_raw,
+        thread_permalink=thread_permalink,
+    )
+    if whole is None:
+        return []
+    header, blocks = _split_alert_blocks(_message_text(message))
+    if not blocks:
+        return [whole]
+
+    alerts: list[SlackAlertMessage] = []
+    for index, block in enumerate(blocks):
+        part = _parse_alert_message(
+            message={**message, "text": f"{header}\n\n{block}", "blocks": [], "attachments": []},
+            channel_id=channel_id,
+            channel_name=channel_name,
+            permalink=permalink,
+            include_raw=include_raw,
+            thread_permalink=thread_permalink,
+        )
+        if part is None:
+            continue
+        ended = _parse_alert_time(_first_match([r"\bEnded\*?:\*?\s*([^\n]+)"], block))
+        if ended is not None:
+            part.status = "resolved"
+            part.ended_at = ended
+        elif whole.status == "resolved":
+            part.status = "resolved"
+        part.alert_count = 1
+        part.alert_id = f"{whole.alert_id}-{index + 1}" if whole.alert_id else None
+        part.fingerprint = _alert_fingerprint(part)
+        alerts.append(part)
+    return alerts or [whole]
 
 
 async def _permalinks(
@@ -657,22 +784,18 @@ async def _channel_alerts(
     for message in messages:
         if not include_system_messages and _is_system_message(message):
             continue
-        parsed = _parse_alert_message(
+        for parsed in _parse_alert_messages(
             message=message,
             channel_id=channel_id,
             channel_name=channel_name,
             permalink=None,  # added by _add_permalinks, only for the returned alerts
             include_raw=include_raw,
-        )
-        if parsed is None:
-            continue
-
-        if thread_mode == "metadata":
-            parsed.thread = _thread_metadata_from_message(message)
-        elif thread_mode == "full":
-            threads.setdefault(_thread_ts(message), []).append((parsed, message))
-
-        alerts.append(parsed)
+        ):
+            if thread_mode == "metadata":
+                parsed.thread = _thread_metadata_from_message(message)
+            elif thread_mode == "full":
+                threads.setdefault(_thread_ts(message), []).append((parsed, message))
+            alerts.append(parsed)
 
     async def add_thread(
         thread_ts: str, members: list[tuple[SlackAlertMessage, dict[str, Any]]]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from time import monotonic, perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -274,6 +275,8 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
                 duration_ms=duration_ms,
                 request_id=request_id,
                 workspace_id=workspace_id,
+                protocol_version=_header_token(request.headers.get("mcp-protocol-version")),
+                client=_header_token(request.headers.get("user-agent"), first_word=True),
             )
             if is_call_tool:
                 self._log_mcp_tool(
@@ -317,6 +320,8 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
         duration_ms: float,
         request_id: object,
         workspace_id: str | None,
+        protocol_version: str | None = None,
+        client: str | None = None,
     ) -> None:
         base_fields = compact_log_fields(
             http_method=method,
@@ -343,6 +348,10 @@ class MCPObservabilityMiddleware(BaseHTTPMiddleware):
                 "http_request_failed",
                 extra=compact_log_fields(
                     **base_fields,
+                    # Rejected MCP transport requests (e.g. 400 "Unsupported protocol
+                    # version") are only diagnosable with the client's version and name.
+                    mcp_protocol_version=protocol_version,
+                    http_client=client,
                     error_code=f"http_{status_code}",
                     error_type="HTTPClientError",
                     log_message=f"HTTP request failed with status {status_code}",
@@ -802,3 +811,13 @@ def _start_tool_span(
         return span, token
     except Exception:
         return None, None
+
+
+def _header_token(value: str | None, *, first_word: bool = False) -> str | None:
+    """A short, log-safe token from a client header (no free text, bounded)."""
+
+    if not value:
+        return None
+    token = value.split()[0] if first_word else value.strip()
+    token = re.sub(r"[^A-Za-z0-9._/+-]", "", token)[:48]
+    return token or None

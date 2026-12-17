@@ -156,6 +156,59 @@ async def test_incident_summary_rejects_non_uuid_when_platform_is_configured(
     assert calls == []
 
 
+async def test_incident_summary_points_knowledge_ids_to_knowledge_get(
+    monkeypatch: pytest.MonkeyPatch, platform_settings, auth_context
+) -> None:
+    """Regression (DEV audit): qdrant-2026-05-30 from knowledge search gave a bare
+    INVALID_ARGUMENT, and its ui_id a bare 'Incident not found'."""
+
+    from incidentflow_mcp.mcp.registration import async_jobs
+
+    async def fake_get(self, incident_id: str) -> dict[str, Any]:
+        request = httpx.Request("GET", f"https://platform.example/incidents/{incident_id}")
+        response = httpx.Response(404, json={"detail": "Incident not found"}, request=request)
+        raise httpx.HTTPStatusError("404", request=request, response=response)
+
+    monkeypatch.setattr(async_jobs.PlatformIncidentsClient, "get", fake_get)
+    monkeypatch.setattr(async_jobs.PlatformIncidentsClient, "get_timeline", fake_get)
+    mcp = create_mcp_server()
+
+    label = _envelope(
+        await mcp._tool_manager.call_tool("incident_summary", {"incident_id": "qdrant-2026-05-30"})
+    )
+    assert label["error"]["code"] == "INVALID_ARGUMENT"
+    assert "knowledge_get" in label["error"]["message"]
+
+    knowledge_uuid = _envelope(
+        await mcp._tool_manager.call_tool(
+            "incident_summary", {"incident_id": "d3540924-8e5a-4140-b424-c2b34d6344ab"}
+        )
+    )
+    assert knowledge_uuid["error"]["code"] == "NOT_FOUND"
+    assert "knowledge_get" in knowledge_uuid["error"]["message"]
+    assert "incidentflow_incident_id" in knowledge_uuid["error"]["message"]
+
+
+def test_knowledge_results_say_which_incident_id_incident_summary_accepts() -> None:
+    from incidentflow_mcp.tools.knowledge_search_tools import normalize_knowledge_ids
+
+    archive = normalize_knowledge_ids(
+        {"sourceScope": "workspace", "metadata": {"incident_id": "qdrant-2026-05-30"}}
+    )["metadata"]
+    assert archive["incident_id"] == "qdrant-2026-05-30"  # the label is kept
+    assert archive["incidentflow_incident_id"] is None
+    assert archive["incident_summary_supported"] is False
+
+    real = normalize_knowledge_ids(
+        {
+            "sourceScope": "workspace",
+            "metadata": {"incident_id": "6A0542D0-7CCB-4733-BDC6-286F7BF9B88F"},
+        }
+    )["metadata"]
+    assert real["incidentflow_incident_id"] == "6a0542d0-7ccb-4733-bdc6-286f7bf9b88f"
+    assert real["incident_summary_supported"] is True
+
+
 # --- MCP-007 -----------------------------------------------------------------
 
 

@@ -8,7 +8,7 @@ import hashlib
 import json
 import time
 from collections import OrderedDict
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -339,6 +339,21 @@ _PERMISSION_PROBE_KEYS = (
 _K8S_INTERNAL_PROBES_KEY = "_incidentflow_k8s_probes"
 
 
+_LOG_PROBE_EXTRA_NAMESPACES = 5
+
+
+def _log_probe_pod(pods: list[Any], namespace: str | None) -> tuple[str, str] | None:
+    """(namespace, name) of a pod whose logs can be read: a Running one first."""
+
+    candidates = [pod for pod in pods if isinstance(pod, dict) and pod.get("name")]
+    candidates.sort(key=lambda pod: 0 if str(pod.get("phase") or "").lower() == "running" else 1)
+    for pod in candidates:
+        pod_namespace = pod.get("namespace") or namespace
+        if pod_namespace:
+            return str(pod_namespace), str(pod["name"])
+    return None
+
+
 async def _probe_namespace_permissions(
     *,
     client: PlatformAPIAgentCommandsClient,
@@ -347,6 +362,7 @@ async def _probe_namespace_permissions(
     namespace: str | None,
     timeout_seconds: int,
     cluster_wide_fallback: bool = False,
+    log_probe_namespaces: Sequence[str] = (),
 ) -> dict[str, dict[str, Any] | None]:
     """Run the read-permission probes for one namespace concurrently.
 
@@ -371,17 +387,20 @@ async def _probe_namespace_permissions(
 
     async def _pods_then_logs() -> tuple[dict[str, Any], dict[str, Any] | None]:
         pods_response = await _send("k8s.list_pods", dict(scope))
-        pods = _command_data(pods_response, "pods")
-        first_pod = next((pod for pod in pods if isinstance(pod, dict)), None)
-        if first_pod is None:
+        pod = _log_probe_pod(_command_data(pods_response, "pods"), namespace)
+        # The first namespace often has no pods (e.g. an empty default namespace):
+        # look for a pod in the next visible namespaces, a few at most.
+        others = [name for name in log_probe_namespaces if name != namespace]
+        for other in others[:_LOG_PROBE_EXTRA_NAMESPACES]:
+            if pod is not None or not _command_ok(pods_response):
+                break
+            other_pods = await _send("k8s.list_pods", {"namespace": other})
+            pod = _log_probe_pod(_command_data(other_pods, "pods"), other)
+        if pod is None:
             return pods_response, None
         logs_response = await _send(
             "k8s.get_pod_logs",
-            {
-                "namespace": first_pod.get("namespace") or namespace,
-                "pod": first_pod.get("name"),
-                "tail_lines": 1,
-            },
+            {"namespace": pod[0], "pod": pod[1], "tail_lines": 1},
         )
         return pods_response, logs_response
 
@@ -510,6 +529,7 @@ async def _k8s_connection_health_payload(
         cluster_id=str(resolved_cluster_id),
         namespace=namespaces[0] if namespaces else None,
         timeout_seconds=timeout_seconds,
+        log_probe_namespaces=namespaces,
     )
     command_responses.extend(response for response in probes.values() if response is not None)
     permissions: dict[str, bool | None] = {"list_namespaces": _command_ok(namespaces_response)}
@@ -562,7 +582,7 @@ def _rbac_payload_from_probes(probes: dict[str, dict[str, Any] | None]) -> dict[
             results[key] = {
                 "allowed": None,
                 "error_code": None,
-                "message": "No visible pods available to verify log access.",
+                "message": ("No pod found in the first visible namespaces to verify log access."),
             }
         else:
             results[key] = {
@@ -793,6 +813,7 @@ async def _k8s_rbac_check_payload(
         namespace=names[0] if names else None,
         timeout_seconds=timeout_seconds,
         cluster_wide_fallback=True,
+        log_probe_namespaces=names,
     )
     payload = _rbac_payload_from_probes({"list_namespaces": namespaces_response, **probes})
     responses = [namespaces_response, *(r for r in probes.values() if r is not None)]

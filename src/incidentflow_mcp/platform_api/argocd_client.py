@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -10,6 +11,19 @@ from incidentflow_mcp.platform_api.grafana_client import _raise_for_status_with_
 from incidentflow_mcp.platform_api.http import shared_ssl_context
 
 _BASE_PATH = "/internal/integrations/argocd"
+# Every Argo CD route is a read, so one retry is safe. It covers only a dropped
+# connection before any response: the sidecar's "503 UC upstream_reset_before_
+# response_started" (a pooled keep-alive connection closed by the server) or a
+# transport-level connect/reset error. platform-api's own 503 (JSON) is not retried.
+_RETRY_DELAY_SECONDS = 0.2
+
+
+def _is_connection_reset(response: httpx.Response) -> bool:
+    if response.status_code != 503:
+        return False
+    if "json" in response.headers.get("content-type", ""):
+        return False
+    return "reset" in response.text.lower() or "upstream connect" in response.text.lower()
 
 
 class PlatformArgoCDClient:
@@ -43,9 +57,16 @@ class PlatformArgoCDClient:
         async with httpx.AsyncClient(
             timeout=self._timeout, transport=self._transport, verify=shared_ssl_context()
         ) as client:
-            response = await client.post(
-                f"{self._base_url}{path}", json=body, headers=self._headers
-            )
+            url = f"{self._base_url}{path}"
+            try:
+                response = await client.post(url, json=body, headers=self._headers)
+            except (httpx.ConnectError, httpx.RemoteProtocolError):
+                await asyncio.sleep(_RETRY_DELAY_SECONDS)
+                response = await client.post(url, json=body, headers=self._headers)
+            else:
+                if _is_connection_reset(response):
+                    await asyncio.sleep(_RETRY_DELAY_SECONDS)
+                    response = await client.post(url, json=body, headers=self._headers)
         _raise_for_status_with_body(response)
         try:
             body = response.json()
