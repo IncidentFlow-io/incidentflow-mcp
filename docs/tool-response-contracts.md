@@ -470,3 +470,34 @@ uv run python scripts/generate_tool_schemas.py
 Writes `schemas/tools/incidentflow.common.error.schema.json`,
 `schemas/tools/incidentflow.common.envelope.schema.json`, and one
 `incidentflow.<tool>.response.schema.json` per registered tool.
+
+### DEV re-audit fixes (2026-12-17)
+
+- `slack_alerts_list`: a grouped Grafana notification is split into one alert per
+  block (`alert_id` gets a `-N` suffix). Each block has its own `status`
+  (`resolved` when it has an `Ended` line) and `ended_at`. The fingerprint
+  includes cluster, `labels.environment`, namespace, workload or pod,
+  `labels.node`, and a hash of the instance address when no node is known.
+  Alerts on different nodes are no longer merged. The raw instance address
+  appears only with `include_raw`.
+- `incident_summary`: an id that is not a UUID returns `INVALID_ARGUMENT`, and a
+  UUID that is not an incident returns `NOT_FOUND`. Both messages say that
+  knowledge-search ids are read with `knowledge_get`. Knowledge results add
+  `metadata.incidentflow_incident_id` (a UUID or `null`) and
+  `metadata.incident_summary_supported`.
+- `logs_query`: an empty result for a `cluster`, `namespace` or `service` value
+  that is absent from the source adds a warning listing known values, closest
+  first (e.g. `incidentflow-platform-api` for `platform-api`). Values outside
+  the source's scope policy are never listed.
+- Argo CD: a 403 for an application missing from the token's own list is
+  `NOT_FOUND` (`APPLICATION_NOT_FOUND`, `details.argocd_http_status: 403`). A
+  listed application with a 403 stays `PERMISSION_DENIED`. Rejected arguments
+  (HTTP 400/422) carry the upstream message without the "Upstream request
+  failed" prefix.
+- Transport rate limit: `tools/call` and protocol requests (`initialize`,
+  `tools/list`, notifications) use separate buckets with the same limit, so a
+  tool burst cannot starve the session. A sidecar connection-reset 503 from
+  platform-api is retried once. `UVICORN_TIMEOUT_KEEP_ALIVE_SECONDS`
+  (default 3700) outlives the Envoy idle timeout.
+- `k8s_connection_health`: `get_logs` is probed on a running pod from up to
+  five more visible namespaces when the first one has no pods.

@@ -103,6 +103,7 @@ def serve(
         access_log=False,
         proxy_headers=False,
         limit_concurrency=settings.http_concurrency_limit,
+        timeout_keep_alive=settings.uvicorn_timeout_keep_alive_seconds,
         reload=reload,
     )
 

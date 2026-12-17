@@ -259,6 +259,46 @@ async def test_resources_compact_mode_trims_resource_tree() -> None:
     assert payload["summary"]["total"] == 4  # computed before the limit
 
 
+async def test_resources_full_mode_still_honours_limit() -> None:
+    """Regression: full mode returned all 78 argo-cd resources for limit=2."""
+
+    client = FakeClient(
+        get_application_resources=_base_payload(
+            resources=[{"kind": "Deployment", "name": f"resource-{idx}"} for idx in range(4)]
+        )
+    )
+
+    out = await argocd_get_application_resources(
+        client, name="checkout", limit=2, response_mode="full"
+    )
+    payload = out.model_dump()
+
+    assert payload["returned"] == 2
+    assert payload["total"] == 4
+    assert payload["truncated"] is True
+    assert payload["response_mode"] == "full"
+
+
+async def test_resources_hooks_are_not_problems() -> None:
+    hook = {
+        "kind": "Role",
+        "name": "redis-secret-init",
+        "sync_status": "Unknown",
+        "requires_pruning": True,
+        "hook": True,
+    }
+    client = FakeClient(
+        get_application_resources=_base_payload(
+            resources=[{"kind": "Service", "name": "api", "sync_status": "Synced"}, hook]
+        )
+    )
+
+    payload = (await argocd_get_application_resources(client, name="argo-cd")).model_dump()
+
+    assert payload["summary"]["problems"] == 0  # fallback summary for an old platform-api
+    assert payload["resources"][0]["name"] == "api"  # the hook is not sorted first
+
+
 def _operation_payload() -> dict[str, Any]:
     resources = [
         {

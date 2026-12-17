@@ -43,8 +43,18 @@ class TransportRateLimitMiddleware(BaseHTTPMiddleware):
 
         mcp_http_requests_total.inc()
 
+        # tools/call requests and the session's protocol traffic (initialize,
+        # notifications, tools/list, GET stream, DELETE) use separate buckets with the
+        # same limit: a burst of tool calls must not starve the session and surface as
+        # a bare 429 / "connection failed" in the client. Tool calls stay limited by
+        # this bucket and by the per-tool guard.
+        tool_call = await _extract_tool_call(request)
+        scope = self._transport_scope_for_path(request.url.path)
+        if tool_call is not None:
+            scope = f"{scope}:tools_call"
+
         result = await store.take_token(
-            scope=self._transport_scope_for_path(request.url.path),
+            scope=scope,
             identity_key=transport_key,
             limit_per_min=resolved_policy.transport_limit_per_min,
         )
@@ -64,7 +74,6 @@ class TransportRateLimitMiddleware(BaseHTTPMiddleware):
             )
             # A tools/call caller gets the canonical RATE_LIMITED tool envelope, the
             # same shape as every other tool error; other requests keep HTTP 429.
-            tool_call = await _extract_tool_call(request)
             if tool_call is not None:
                 return tool_guard_error_response(
                     tool_call=tool_call,
@@ -81,7 +90,6 @@ class TransportRateLimitMiddleware(BaseHTTPMiddleware):
                 headers=headers,
             )
 
-        tool_call = await _extract_tool_call(request)
         if tool_call is None:
             return await call_next(request)
 

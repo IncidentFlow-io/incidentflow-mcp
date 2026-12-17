@@ -26,7 +26,9 @@ def test_upstream_http_error_message_does_not_leak_internal_url() -> None:
     assert fields["code"] == ErrorCode.INVALID_ARGUMENT
     assert "svc.cluster.local" not in fields["message"]
     assert "http://" not in fields["message"]
-    assert fields["message"] == "Upstream request failed with HTTP 422: Malformed incident_id"
+    # Rejected arguments read as the caller's mistake, not as an upstream failure
+    # (DEV audit: "Upstream request failed with HTTP 422: since must be ISO 8601").
+    assert fields["message"] == "Malformed incident_id"
     assert fields["details"]["http_status"] == 422
 
 

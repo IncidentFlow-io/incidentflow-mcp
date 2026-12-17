@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from typing import Any, Literal
 
 import httpx
@@ -191,6 +192,10 @@ def normalize_knowledge_ids(item: Any) -> Any:
         metadata.get("document_id") or metadata.get("knowledge_id") or metadata.get("incident_id")
     ) or None
     ui_id = metadata.get("ui_id") or metadata.get("entry_id") or None
+    # ``incident_id`` on a knowledge record is a free label ("qdrant-2026-05-30",
+    # "INC-77"), not necessarily an IncidentFlow incident. Only a UUID can name one,
+    # so say explicitly which id incident_summary accepts.
+    incident_uuid = _as_uuid(metadata.get("incident_id"))
     metadata.update(
         {
             "document_id": document_id,
@@ -198,9 +203,20 @@ def normalize_knowledge_ids(item: Any) -> Any:
             "ui_id": ui_id,
             "entry_id": ui_id,
             "point_id": metadata.get("point_id") or None,
+            "incidentflow_incident_id": incident_uuid,
+            "incident_summary_supported": incident_uuid is not None,
         }
     )
     return item
+
+
+def _as_uuid(value: Any) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return str(uuid.UUID(value.strip()))
+    except ValueError:
+        return None
 
 
 def _normalize_search_payload(payload: dict[str, Any]) -> dict[str, Any]:

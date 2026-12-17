@@ -130,6 +130,38 @@ class TestTransportRateLimiting:
         second = client_two.post("/mcp", headers=headers, json={**req, "id": 2})
         assert second.status_code == 429
 
+    def test_tool_call_burst_does_not_starve_session_protocol_requests(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Regression (DEV audit): tool calls drained the shared /mcp bucket, so the
+        session's own requests got a bare 429 and the client reported a failed connection."""
+
+        settings = Settings(
+            _env_file=None,
+            incidentflow_pat="test-secret-token",
+            platform_api_base_url=None,
+            environment="test",
+            log_level="warning",
+            redis_url="redis://test-only",
+            rate_limit_authenticated_per_min=2,
+            tool_limit_authenticated_per_min=100,
+            expensive_tools="",
+        )
+        client = _make_client(monkeypatch, settings)
+        headers = {
+            "Authorization": "Bearer test-secret-token",
+            "x-workspace-id": "ws-1",
+            "x-user-id": "u-1",
+        }
+
+        for request_id in range(3):
+            client.post("/mcp", headers=headers, json={**MCP_TOOL_REQUEST, "id": request_id})
+        limited_call = client.post("/mcp", headers=headers, json={**MCP_TOOL_REQUEST, "id": 9})
+        assert _guard_envelope(limited_call.json())["error"]["code"] == "RATE_LIMITED"
+
+        listing = {"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 10}
+        assert client.post("/mcp", headers=headers, json=listing).status_code != 429
+
 
 class TestToolRateLimiting:
     def test_expensive_tool_limit(self, monkeypatch: pytest.MonkeyPatch) -> None:
