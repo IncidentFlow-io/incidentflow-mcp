@@ -5,7 +5,9 @@ from typing import Any
 import httpx
 
 from incidentflow_mcp.config import Settings
+from incidentflow_mcp.mcp.errors import UpstreamResponseError
 from incidentflow_mcp.platform_api.grafana_client import _raise_for_status_with_body
+from incidentflow_mcp.platform_api.http import shared_ssl_context
 
 _BASE_PATH = "/internal/integrations/argocd"
 
@@ -36,12 +38,24 @@ class PlatformArgoCDClient:
 
     async def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         body = {"workspace_id": self._workspace_id, **payload}
-        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+        # shared_ssl_context: a fresh AsyncClient would re-read the CA bundle and block
+        # the event loop on every Argo CD call.
+        async with httpx.AsyncClient(
+            timeout=self._timeout, transport=self._transport, verify=shared_ssl_context()
+        ) as client:
             response = await client.post(
                 f"{self._base_url}{path}", json=body, headers=self._headers
             )
         _raise_for_status_with_body(response)
-        return dict(response.json())
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise UpstreamResponseError(
+                "platform-api returned a non-JSON Argo CD response"
+            ) from exc
+        if not isinstance(body, dict):
+            raise UpstreamResponseError("platform-api returned an unexpected Argo CD response")
+        return body
 
     async def health(self, *, integration_id: str | None = None) -> dict[str, Any]:
         return await self._post(f"{_BASE_PATH}/health", _integration_payload(integration_id))
@@ -126,7 +140,14 @@ class PlatformArgoCDClient:
         project: str | None = None,
         namespace: str | None = None,
         limit: int = 50,
+        application: str | None = None,
+        mode: str | None = None,
+        since: str | None = None,
+        until: str | None = None,
+        cursor: str | None = None,
     ) -> dict[str, Any]:
+        # The history fields are sent only when set: an older platform-api ignores
+        # unknown fields and answers in the default (latest) mode.
         return await self._post(
             f"{_BASE_PATH}/deployments",
             _drop_none(
@@ -135,6 +156,39 @@ class PlatformArgoCDClient:
                     "project": project,
                     "namespace": namespace,
                     "limit": limit,
+                    "application": application,
+                    "mode": mode,
+                    "since": since,
+                    "until": until,
+                    "cursor": cursor,
+                }
+            ),
+        )
+
+    async def get_application_diff(
+        self,
+        *,
+        name: str,
+        integration_id: str | None = None,
+        resource_kind: str | None = None,
+        resource_name: str | None = None,
+        namespace: str | None = None,
+        only_changed: bool = True,
+        limit: int | None = None,
+        response_mode: str = "compact",
+    ) -> dict[str, Any]:
+        return await self._post(
+            f"{_BASE_PATH}/application/diff",
+            _drop_none(
+                {
+                    "integration_id": integration_id,
+                    "name": name,
+                    "resource_kind": resource_kind,
+                    "resource_name": resource_name,
+                    "namespace": namespace,
+                    "only_changed": only_changed,
+                    "limit": limit,
+                    "response_mode": response_mode,
                 }
             ),
         )

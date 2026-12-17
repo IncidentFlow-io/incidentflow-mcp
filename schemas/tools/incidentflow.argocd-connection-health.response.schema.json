@@ -14,7 +14,8 @@
             "ok",
             "failed",
             "skipped",
-            "warning"
+            "warning",
+            "unknown"
           ],
           "type": "string"
         }
@@ -58,6 +59,18 @@
               "anyOf": [
                 {
                   "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "default": null
+            },
+            "capabilities": {
+              "anyOf": [
+                {
+                  "additionalProperties": true,
+                  "type": "object"
                 },
                 {
                   "type": "null"

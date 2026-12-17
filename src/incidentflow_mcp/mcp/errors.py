@@ -127,11 +127,27 @@ def _bounded_upstream_body(body: Any) -> Any:
     return None
 
 
+class UpstreamResponseError(Exception):
+    """An upstream (platform-api, integration) answered with an unusable body.
+
+    Raised instead of letting ``ValueError``/``ValidationError`` escape: those map to
+    INVALID_ARGUMENT, which would blame the caller for a malformed upstream response.
+    """
+
+
 def map_exception(exc: Exception) -> dict[str, Any]:
     """Map an exception to canonical error fields ``{code, message, retryable, details}``.
 
     Messages never carry internal URLs, stack traces or exception reprs.
     """
+
+    if isinstance(exc, UpstreamResponseError):
+        return {
+            "code": ErrorCode.UPSTREAM_ERROR,
+            "message": str(exc) or "Upstream returned an unusable response",
+            "retryable": True,
+            "details": {"dependency_error": "malformed_response"},
+        }
 
     # pydantic input validation
     if isinstance(exc, ValidationError):

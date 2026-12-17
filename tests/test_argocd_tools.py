@@ -104,6 +104,7 @@ class FakeClient:
         project: str | None = None,
         namespace: str | None = None,
         limit: int = 50,
+        **history: Any,
     ) -> dict[str, Any]:
         self.calls.append(
             (
@@ -113,10 +114,16 @@ class FakeClient:
                     "project": project,
                     "namespace": namespace,
                     "limit": limit,
+                    # History parameters are recorded only when sent.
+                    **{key: value for key, value in history.items() if value is not None},
                 },
             )
         )
         return self._payloads.get("find_recent_deployments", _base_payload(deployments=[]))
+
+    async def get_application_diff(self, *, name: str, **params: Any) -> dict[str, Any]:
+        self.calls.append(("get_application_diff", {"name": name, **params}))
+        return self._payloads.get("get_application_diff", _base_payload(resources=[]))
 
     async def analyze_application(
         self, *, name: str, integration_id: str | None = None
@@ -245,7 +252,11 @@ async def test_resources_compact_mode_trims_resource_tree() -> None:
     assert payload["returned"] == 2
     assert payload["total"] == 4
     assert [resource["name"] for resource in payload["resources"]] == ["resource-0", "resource-1"]
-    assert "Resource tree trimmed to 2 resources." in payload["warnings"]
+    assert (
+        "Resource tree trimmed to 2 of 4 resources (problems first); summary counts cover "
+        "all of them." in payload["warnings"]
+    )
+    assert payload["summary"]["total"] == 4  # computed before the limit
 
 
 def _operation_payload() -> dict[str, Any]:

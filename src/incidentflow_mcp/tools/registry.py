@@ -1350,8 +1350,12 @@ _TOOL_SPECS: list[ToolSpec] = [
         name="argocd_connection_health",
         title="Check Argo CD Connection",
         description=(
-            "Checks the connected Argo CD integration for the current workspace and returns "
-            "read-only health, authentication, RBAC, version, and application-count metadata. "
+            "Checks the connected Argo CD integration for the current workspace: reachability, "
+            "authentication, TLS, and the read permissions each tool needs (application list, "
+            "application get, resource tree, diff via managed-resources, projects). Every check "
+            "reports ok, failed, skipped, warning or unknown and only claims what actually ran; a "
+            "missing optional permission (diff, projects) is a warning and other tools keep "
+            "working. capabilities.diff says whether argocd_get_application_diff can be used. "
             "Access is mediated by platform-api; Argo CD tokens are never exposed."
         ),
         input_schema={
@@ -1374,8 +1378,11 @@ _TOOL_SPECS: list[ToolSpec] = [
         title="List Argo CD Applications",
         description=(
             "Lists Argo CD applications visible to the current workspace's connected "
-            "read-only integration. Supports filtering by project, namespace, destination, "
-            "health, sync status, and search text."
+            "read-only integration, sorted by name. Filters combine with AND: project, "
+            "namespace (the application's destination namespace, not the Argo CD namespace), "
+            "destination cluster, health, sync status, and search text. summary counts "
+            "Healthy/Degraded/Synced/OutOfSync over every matching application before limit. "
+            "Use it for questions like 'which apps are Degraded' or 'what is OutOfSync'."
         ),
         input_schema={
             "type": "object",
@@ -1383,14 +1390,32 @@ _TOOL_SPECS: list[ToolSpec] = [
                 "integration_id": {"type": "string", "description": "Optional integration id."},
                 "search": {"type": "string", "description": "Case-insensitive app search text."},
                 "project": {"type": "string", "description": "Argo CD project filter."},
-                "namespace": {"type": "string", "description": "Destination namespace filter."},
+                "namespace": {
+                    "type": "string",
+                    "description": (
+                        "Destination namespace filter: the namespace the application deploys "
+                        "to (spec.destination.namespace), exact match."
+                    ),
+                },
                 "destination_cluster": {
                     "type": "string",
-                    "description": "Destination cluster name or server filter.",
+                    "description": "Destination cluster name or server URL, exact match.",
                 },
-                "health_status": {"type": "string", "description": "Health status filter."},
-                "sync_status": {"type": "string", "description": "Sync status filter."},
-                "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
+                "health_status": {
+                    "type": "string",
+                    "description": "Exact health status, e.g. Healthy, Degraded, Progressing.",
+                },
+                "sync_status": {
+                    "type": "string",
+                    "description": "Exact sync status, e.g. Synced, OutOfSync, Unknown.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "default": 50,
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": "Maximum applications returned; total and summary count all.",
+                },
             },
             "required": [],
         },
@@ -1401,13 +1426,17 @@ _TOOL_SPECS: list[ToolSpec] = [
         name="argocd_get_application",
         title="Get Argo CD Application",
         description=(
-            "Returns normalized read-only Argo CD application details, including project, "
-            "destination, sources, health, sync, recent history, and last operation summary. "
-            'Add include=["sync_history"] for the deployment history with revision, time, '
-            'source and initiator, and include=["last_operation"] for the latest operation '
-            "with per-status resource counts and the resources that did not sync. Defaults to "
-            "response_mode=compact so long histories and operation resource results stay safe "
-            "for chat context; use response_mode=full for raw diagnostics."
+            "Returns normalized read-only Argo CD application details: project, destination, "
+            "sources (multi-source too), health, current sync status, revisions (compared, "
+            "target, last deployed and whether they match), sync policy (automated, selfHeal, "
+            "prune, syncOptions), recent history and the last operation. The last operation is "
+            "history: it can have Succeeded while the application is OutOfSync now. "
+            'Add include=["sync_history"] for the deployment history with revision, time and '
+            'source, and include=["last_operation"] for the latest operation with per-status '
+            "resource counts and the resources that did not sync; both come from the same single "
+            "read. Defaults to response_mode=compact; with include sections the embedded "
+            "application.history/operation keep only their newest entry and point to the "
+            "section (history_ref/operation_ref). response_mode=full returns everything."
         ),
         input_schema={
             "type": "object",
@@ -1426,8 +1455,9 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "minimum": 1,
                     "maximum": 20,
                     "description": (
-                        "Maximum application.history entries in compact mode. With "
-                        "include=sync_history it is capped at sync_history_limit."
+                        "Compact mode: maximum entries in application.history (newest first). "
+                        "Capped at sync_history_limit with include=sync_history, where the "
+                        "embedded copy keeps 1 entry. Ignored with response_mode=full."
                     ),
                 },
                 "include": {
@@ -1450,7 +1480,10 @@ _TOOL_SPECS: list[ToolSpec] = [
                     "default": 10,
                     "minimum": 1,
                     "maximum": 200,
-                    "description": "Compact last_operation: maximum problem resources returned.",
+                    "description": (
+                        "Compact mode with include=last_operation: maximum problem resources "
+                        "(not Synced/Pruned) listed in last_operation.operation.resource_errors."
+                    ),
                 },
             },
             "required": ["name"],
@@ -1462,8 +1495,13 @@ _TOOL_SPECS: list[ToolSpec] = [
         name="argocd_get_application_resources",
         title="Get Argo CD Application Resources",
         description=(
-            "Returns normalized resource tree metadata for an Argo CD application. Full "
-            "Kubernetes manifests and Secret data are intentionally omitted. Defaults to "
+            "Returns the resources of an Argo CD application: the live resource tree merged "
+            "with Argo CD's per-resource sync status. management tells Git-managed resources "
+            "(sync_status Synced/OutOfSync) from controller children such as ReplicaSets and "
+            "Pods (NotApplicable, with a parent link) and orphaned resources (NotApplicable). "
+            "Managed resources missing in the cluster are included (live=false). Problem "
+            "resources come first; summary counts every resource before limit. Full Kubernetes "
+            "manifests and Secret data are intentionally omitted. Defaults to "
             "response_mode=compact with a bounded resource list."
         ),
         input_schema={
@@ -1494,15 +1532,46 @@ _TOOL_SPECS: list[ToolSpec] = [
         name="argocd_find_recent_deployments",
         title="Find Recent Argo CD Deployments",
         description=(
-            "Returns recent deployment events across visible Argo CD applications for the "
-            "current workspace, with optional project and namespace filters."
+            "Returns deployments across visible Argo CD applications, newest first. "
+            "mode=latest (default) gives the latest deployment per application. mode=history "
+            "lists every deployment Argo CD keeps in each application's history (Argo CD keeps "
+            "the last 10 by default), filterable by since/until (ISO 8601), application, "
+            "project and destination namespace, paginated with next_cursor. Deployment entries "
+            "are historical; current_application_state is the application's health and sync "
+            "now, not at deploy time. Use it for 'what was deployed before the incident'. One "
+            "Argo CD list call per request."
         ),
         input_schema={
             "type": "object",
             "properties": {
                 "integration_id": {"type": "string", "description": "Optional integration id."},
                 "project": {"type": "string", "description": "Argo CD project filter."},
-                "namespace": {"type": "string", "description": "Destination namespace filter."},
+                "namespace": {
+                    "type": "string",
+                    "description": "Destination namespace filter (spec.destination.namespace).",
+                },
+                "application": {
+                    "type": "string",
+                    "description": "Only this application (exact name).",
+                },
+                "mode": {
+                    "type": "string",
+                    "enum": ["latest", "history"],
+                    "default": "latest",
+                    "description": "latest: one entry per application; history: every entry.",
+                },
+                "since": {
+                    "type": "string",
+                    "description": "Only deployments at or after this ISO 8601 time.",
+                },
+                "until": {
+                    "type": "string",
+                    "description": "Only deployments at or before this ISO 8601 time.",
+                },
+                "cursor": {
+                    "type": "string",
+                    "description": "next_cursor from the previous page of the same query.",
+                },
                 "limit": {"type": "integer", "default": 50, "minimum": 1, "maximum": 200},
             },
             "required": [],
@@ -1511,12 +1580,75 @@ _TOOL_SPECS: list[ToolSpec] = [
         structured_output=True,
     ),
     ToolSpec(
+        name="argocd_get_application_diff",
+        title="Get Argo CD Application Diff",
+        description=(
+            "Shows what differs between the live cluster and the desired state of one Argo CD "
+            "application, using Argo CD's own comparison (managed-resources: normalized live vs "
+            "predicted state). Differences Argo CD ignores (ignoreDifferences, defaults, "
+            "server-side apply, controller-managed fields) are never reported. Returns app "
+            "status, compared and last deployed revisions, comparison time, a summary "
+            "(changed/missing/extra counts over every analyzed resource), and per resource the "
+            "kind/namespace/name, sync status, change_type (modified/missing/extra) and field "
+            "changes as path/live/desired. Secret, ConfigMap and CRD values, tokens, passwords, "
+            "keys, sensitive env values and annotations are redacted in both modes. compact "
+            "(default): at most 20 resources x 20 fields and a 48 KB budget, problems first; "
+            "full: at most 200 x 100 and 256 KB. Use it for 'which fields changed' or 'what "
+            "does a sync change'. Needs only the read permission applications/get."
+        ),
+        input_schema={
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "description": "Argo CD application name."},
+                "integration_id": {"type": "string", "description": "Optional integration id."},
+                "resource_kind": {
+                    "type": "string",
+                    "description": "Only resources of this kind, e.g. Deployment.",
+                },
+                "resource_name": {
+                    "type": "string",
+                    "description": "Only resources with this exact name.",
+                },
+                "namespace": {
+                    "type": "string",
+                    "description": "Only resources in this namespace.",
+                },
+                "only_changed": {
+                    "type": "boolean",
+                    "default": True,
+                    "description": "false also lists resources without differences.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 200,
+                    "description": (
+                        "Maximum resources returned (capped at 20 in compact, 200 in full)."
+                    ),
+                },
+                "response_mode": {
+                    "type": "string",
+                    "enum": ["compact", "full"],
+                    "default": "compact",
+                    "description": "compact: bounded for chat; full: larger, still redacted.",
+                },
+            },
+            "required": ["name"],
+        },
+        annotations=_read_only_annotations(),
+        structured_output=True,
+    ),
+    ToolSpec(
         name="argocd_analyze_application",
         title="Analyze Argo CD Application",
         description=(
-            "Builds a compact read-only health and sync analysis for one Argo CD application "
-            "from application status, last operation, history, and resource tree metadata. "
-            "Defaults to compact response mode to bound embedded history and operation results."
+            "Explains one Argo CD application's sync and health state: what happened, which "
+            "resources are OutOfSync and which fields changed (Argo CD's own diff), missing "
+            "and extra resources, prune-required resources, comparison and sync errors, health "
+            "impact and next steps. The cause (runtime drift vs desired-state change) is named "
+            "only when Argo CD's data proves it; otherwise summary.cause.established is false. "
+            "Use it for 'why is this app OutOfSync'. Defaults to compact response mode to bound "
+            "embedded history and operation results."
         ),
         input_schema={
             "type": "object",

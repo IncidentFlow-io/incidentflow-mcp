@@ -45,6 +45,7 @@ EXPECTED_STRICT_TOOLS = {
     "argocd_find_recent_deployments",
     "argocd_get_application",
     "argocd_get_application_resources",
+    "argocd_get_application_diff",
     "argocd_list_applications",
     "correlate_alerts",
     "external_status_check",

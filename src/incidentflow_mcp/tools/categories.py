@@ -48,6 +48,7 @@ CAPABILITY_CATEGORIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
             "argocd_list_applications",
             "argocd_get_application",
             "argocd_get_application_resources",
+            "argocd_get_application_diff",
             "argocd_find_recent_deployments",
             "argocd_analyze_application",
         ),
