@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
 class InvestigationsClient(Protocol):
@@ -207,15 +207,34 @@ def _project_investigation_citations(payload: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
+def _from_platform[M: BaseModel](model: type[M], payload: dict[str, Any]) -> M:
+    """Validate a platform payload; a mismatch is the platform's, not the caller's.
+
+    A bare ValidationError would surface as INVALID_ARGUMENT ("Invalid tool
+    arguments") although the arguments were fine.
+    """
+
+    # Imported here: tools.contracts imports this module (cycle through mcp.errors).
+    from incidentflow_mcp.mcp.errors import UpstreamResponseError
+
+    try:
+        return model.model_validate(_contract_fields(model, payload))
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        location = ".".join(str(part) for part in first.get("loc", ())) or "payload"
+        raise UpstreamResponseError(
+            f"platform-api returned an investigation payload this server cannot read "
+            f"({location}: {first.get('msg', 'invalid')})"
+        ) from exc
+
+
 async def investigation_list(
     client: InvestigationsClient, *, needs_attention: bool | None, limit: int
 ) -> InvestigationListOutput:
     payload = await client.list(needs_attention=needs_attention, limit=limit)
     raw_items = payload.get("items", [])
     items = [
-        InvestigationListItem.model_validate(_contract_fields(InvestigationListItem, item))
-        for item in raw_items
-        if isinstance(item, dict)
+        _from_platform(InvestigationListItem, item) for item in raw_items if isinstance(item, dict)
     ]
     return InvestigationListOutput(
         items=items,
@@ -227,22 +246,18 @@ async def investigation_get(
 ) -> InvestigationGetOutput:
     payload = await client.get(investigation_id)
     payload = _project_investigation_citations(payload)
-    return InvestigationGetOutput.model_validate(_contract_fields(InvestigationGetOutput, payload))
+    return _from_platform(InvestigationGetOutput, payload)
 
 
 async def investigation_continue(
     client: InvestigationsClient, *, investigation_id: str, reason: str | None
 ) -> InvestigationPassOutput:
     payload = await client.continue_(investigation_id, reason=reason)
-    return InvestigationPassOutput.model_validate(
-        _contract_fields(InvestigationPassOutput, payload)
-    )
+    return _from_platform(InvestigationPassOutput, payload)
 
 
 async def investigation_recheck(
     client: InvestigationsClient, *, investigation_id: str
 ) -> InvestigationPassOutput:
     payload = await client.recheck(investigation_id)
-    return InvestigationPassOutput.model_validate(
-        _contract_fields(InvestigationPassOutput, payload)
-    )
+    return _from_platform(InvestigationPassOutput, payload)
