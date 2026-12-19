@@ -56,7 +56,7 @@ def tool_error_fields(payload: dict[str, Any]) -> dict[str, Any]:
     return dict(payload[TOOL_ERROR_MARKER])
 
 
-def _code_for_http_status(status_code: int) -> ErrorCode:
+def code_for_http_status(status_code: int) -> ErrorCode:
     if status_code == 400:
         return ErrorCode.INVALID_ARGUMENT
     if status_code == 401:
@@ -76,7 +76,7 @@ def _code_for_http_status(status_code: int) -> ErrorCode:
     return ErrorCode.UPSTREAM_ERROR
 
 
-def _upstream_http_message(status_code: int, body: Any) -> str:
+def upstream_http_message(status_code: int, body: Any) -> str:
     if isinstance(body, dict):
         upstream = body.get("message") or body.get("detail")
         if isinstance(upstream, str) and upstream.strip():
@@ -187,7 +187,7 @@ def map_exception(exc: Exception) -> dict[str, Any]:
     # upstream HTTP errors from platform-api / integrations
     if isinstance(exc, httpx.HTTPStatusError):
         status_code = exc.response.status_code
-        code = _code_for_http_status(status_code)
+        code = code_for_http_status(status_code)
         details: dict[str, Any] = {"http_status": status_code}
         retry_after = exc.response.headers.get("Retry-After")
         if retry_after and retry_after.strip().isdigit():
@@ -202,7 +202,7 @@ def map_exception(exc: Exception) -> dict[str, Any]:
         return {
             "code": code,
             # str(exc) embeds the internal upstream URL; never return it to clients.
-            "message": _upstream_http_message(status_code, body),
+            "message": upstream_http_message(status_code, body),
             "retryable": default_retryable(code),
             "details": details,
         }

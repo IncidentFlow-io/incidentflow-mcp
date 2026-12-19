@@ -207,6 +207,7 @@ class RpcResult:
     rpc_error: dict[str, Any] | None = None
     auth_error: str | None = None
     transport_error: str | None = None
+    body_bytes: int | None = None
 
 
 class McpClient:
@@ -235,7 +236,11 @@ class McpClient:
                 transport_error=type(exc).__name__,
             )
         elapsed = (time.perf_counter() - started) * 1000
-        out = RpcResult(http_status=response.status_code, elapsed_ms=elapsed)
+        out = RpcResult(
+            http_status=response.status_code,
+            elapsed_ms=elapsed,
+            body_bytes=len(response.content),
+        )
         if response.status_code in {401, 403}:
             challenge = response.headers.get("www-authenticate", "")
             body = _safe_json(response.text)
@@ -589,6 +594,7 @@ class ToolOutcome:
     code: str | None
     elapsed_ms: float | None
     note: str = ""
+    bytes: int | None = None
 
 
 def classify(
@@ -668,7 +674,9 @@ async def run_tools(client: McpClient, namespace: str, seed: Ctx | None = None) 
         envelope = envelope_of(call.result) or {}
         if envelope.get("status") == "success" and isinstance(envelope.get("data"), dict):
             step.capture(ctx, envelope["data"])
-        outcomes.append(ToolOutcome(step.tool, verdict, code, round(call.elapsed_ms, 1), note))
+        outcomes.append(
+            ToolOutcome(step.tool, verdict, code, round(call.elapsed_ms, 1), note, call.body_bytes)
+        )
 
     for name, args in WRITE_PROBES.items():
         if name not in published:

@@ -33,7 +33,7 @@ from incidentflow_mcp.auth.context import get_current_auth_context
 from incidentflow_mcp.config import OutputValidationMode
 from incidentflow_mcp.logging_config import redact_sensitive_text
 from incidentflow_mcp.mcp.errors import (
-    _code_for_http_status,
+    code_for_http_status,
     is_tool_error,
     map_exception,
     tool_error_fields,
@@ -145,6 +145,12 @@ def nested_kubernetes_failure(result: Any) -> dict[str, Any] | None:
         # authorization code to callers.
         if raw_code in {"POLICY_DENIED", "NAMESPACE_DENIED", "RBAC_DENIED"}:
             raw_code = ErrorCode.PERMISSION_DENIED.value
+        elif raw_code in {"PLATFORM_API_UNREACHABLE", "GATEWAY_DISPATCH_FAILED"}:
+            raw_code = ErrorCode.INTEGRATION_UNAVAILABLE.value
+        elif raw_code.startswith("HTTP_") and raw_code[5:].isdigit():
+            # platform-api refused or could not finish the command. A 503 is a temporary
+            # upstream failure the caller may retry, not an internal MCP error.
+            raw_code = code_for_http_status(int(raw_code[5:])).value
         code = ErrorCode._value2member_map_.get(raw_code, ErrorCode.INTERNAL_ERROR)
         return {
             "code": code,
@@ -285,7 +291,7 @@ def _argocd_error_code(raw_error: dict[str, Any]) -> ErrorCode:
         # An unknown 4xx from Argo CD is not the caller's bad input: the arguments
         # already passed validation before platform-api called Argo CD.
         return ErrorCode.UPSTREAM_ERROR
-    return _code_for_http_status(status) if isinstance(status, int) else ErrorCode.UPSTREAM_ERROR
+    return code_for_http_status(status) if isinstance(status, int) else ErrorCode.UPSTREAM_ERROR
 
 
 def _nested_argocd_failure(result: Any) -> dict[str, Any] | None:

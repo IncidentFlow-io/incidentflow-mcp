@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from incidentflow_mcp.mcp.errors import is_tool_error, tool_error
+from incidentflow_mcp.mcp.errors import is_tool_error, tool_error, upstream_http_message
 from incidentflow_mcp.mcp.services import kubernetes_analysis as analysis
 from incidentflow_mcp.platform_api.agent_commands_client import PlatformAPIAgentCommandsClient
 from incidentflow_mcp.tools.contracts import ErrorCode
@@ -304,11 +304,15 @@ async def _send_k8s_command(
             timeout_seconds=timeout_seconds,
         )
     except httpx.HTTPStatusError as exc:
+        try:
+            body = exc.response.json()
+        except ValueError:
+            body = None
         response = {
             "status": "failed",
             "error": {
                 "code": f"http_{exc.response.status_code}",
-                "message": exc.response.text[:500],
+                "message": upstream_http_message(exc.response.status_code, body),
             },
         }
     except httpx.HTTPError as exc:
@@ -316,7 +320,8 @@ async def _send_k8s_command(
             "status": "failed",
             "error": {
                 "code": "platform_api_unreachable",
-                "message": str(exc),
+                # httpx messages can embed internal hostnames.
+                "message": f"Platform API did not answer ({type(exc).__name__})",
             },
         }
 
