@@ -27,6 +27,8 @@ env:
   IMAGE: ghcr.io/incidentflow-io/incidentflow-mcp
   INFRA_VALUES_DEV: helm/incidentflow-mcp/values-dev.yaml
   INFRA_VALUES_PROD: helm/incidentflow-mcp/values-prod.yaml
+  # DEMO runs the same build as DEV: every dev release updates both.
+  INFRA_VALUES_DEMO: helm/incidentflow-mcp/values-demo.yaml
 
 jobs:
   prepare:
@@ -62,7 +64,7 @@ jobs:
 
           if [[ "$version" == dev-* ]]; then
             environment="dev"
-            values_file="${INFRA_VALUES_DEV}"
+            values_file="${INFRA_VALUES_DEV} ${INFRA_VALUES_DEMO}"
           else
             environment="prod"
             values_file="${INFRA_VALUES_PROD}"
@@ -247,7 +249,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          values_file="${{ needs.prepare.outputs.values_file }}"
+          read -r -a values_files <<< "${{ needs.prepare.outputs.values_file }}"
           version="${{ needs.prepare.outputs.version }}"
           environment="${{ needs.prepare.outputs.environment }}"
           image_ref="${{ needs.prepare.outputs.image }}:${{ needs.prepare.outputs.version }}"
@@ -267,20 +269,22 @@ jobs:
           export image_digest
           export signature_issuer
           export signature_identity
-          yq -i '.image.tag = strenv(version)' "$values_file"
-          yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_REF"))) + [{"name":"MCP_IMAGE_REF","value":strenv(image_ref)}])' "$values_file"
-          yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_DIGEST"))) + [{"name":"MCP_IMAGE_DIGEST","value":strenv(image_digest)}])' "$values_file"
-          yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNED"))) + [{"name":"MCP_IMAGE_SIGNED","value":"true"}])' "$values_file"
-          yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNATURE_VERIFIED"))) + [{"name":"MCP_IMAGE_SIGNATURE_VERIFIED","value":"true"}])' "$values_file"
-          yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNATURE_ISSUER"))) + [{"name":"MCP_IMAGE_SIGNATURE_ISSUER","value":strenv(signature_issuer)}])' "$values_file"
-          yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNATURE_IDENTITY"))) + [{"name":"MCP_IMAGE_SIGNATURE_IDENTITY","value":strenv(signature_identity)}])' "$values_file"
+          for values_file in "${values_files[@]}"; do
+            yq -i '.image.tag = strenv(version)' "$values_file"
+            yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_REF"))) + [{"name":"MCP_IMAGE_REF","value":strenv(image_ref)}])' "$values_file"
+            yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_DIGEST"))) + [{"name":"MCP_IMAGE_DIGEST","value":strenv(image_digest)}])' "$values_file"
+            yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNED"))) + [{"name":"MCP_IMAGE_SIGNED","value":"true"}])' "$values_file"
+            yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNATURE_VERIFIED"))) + [{"name":"MCP_IMAGE_SIGNATURE_VERIFIED","value":"true"}])' "$values_file"
+            yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNATURE_ISSUER"))) + [{"name":"MCP_IMAGE_SIGNATURE_ISSUER","value":strenv(signature_issuer)}])' "$values_file"
+            yq -i '(.extraEnv // []) as $env | .extraEnv = (($env | map(select(.name != "MCP_IMAGE_SIGNATURE_IDENTITY"))) + [{"name":"MCP_IMAGE_SIGNATURE_IDENTITY","value":strenv(signature_identity)}])' "$values_file"
 
-          echo "Updated ${values_file}:"
-          yq '.image.tag' "$values_file"
+            echo "Updated ${values_file}:"
+            yq '.image.tag' "$values_file"
+          done
 
           git config user.email "ci-bot@incidentflow.io"
           git config user.name "CI Bot"
-          git add "$values_file"
+          git add "${values_files[@]}"
 
           if git diff --cached --quiet; then
             echo "No changes to commit. Tag already matches current value."
