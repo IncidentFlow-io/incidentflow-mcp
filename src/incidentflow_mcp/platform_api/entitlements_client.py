@@ -11,7 +11,7 @@ import httpx
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.metrics import record_entitlement_snapshot
-from incidentflow_mcp.platform_api.http import shared_ssl_context
+from incidentflow_mcp.platform_api.http import platform_transport
 from incidentflow_mcp.single_flight import SingleFlight
 
 
@@ -72,7 +72,7 @@ class PlatformEntitlementsClient:
         try:
             async with httpx.AsyncClient(
                 timeout=self._settings.platform_api_timeout_seconds,
-                verify=shared_ssl_context(),
+                transport=platform_transport(),
             ) as client:
                 response = await client.get(url, headers=headers)
             response.raise_for_status()

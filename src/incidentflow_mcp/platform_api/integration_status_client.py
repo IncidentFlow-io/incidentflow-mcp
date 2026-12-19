@@ -6,7 +6,7 @@ import httpx
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.tracing import get_tracer, inject_trace_headers
-from incidentflow_mcp.platform_api.http import shared_ssl_context
+from incidentflow_mcp.platform_api.http import platform_transport
 
 IntegrationStatusEndpoint = Literal["slack", "grafana", "argocd"]
 
@@ -43,7 +43,7 @@ class PlatformIntegrationStatusClient:
             inject_trace_headers(headers)
             try:
                 async with httpx.AsyncClient(
-                    timeout=self._timeout, verify=shared_ssl_context()
+                    timeout=self._timeout, transport=platform_transport()
                 ) as client:
                     response = await client.get(url, headers=headers)
                 response.raise_for_status()
@@ -80,7 +80,7 @@ class PlatformIntegrationStatusClient:
             inject_trace_headers(headers)
             try:
                 async with httpx.AsyncClient(
-                    timeout=self._timeout, verify=shared_ssl_context()
+                    timeout=self._timeout, transport=platform_transport()
                 ) as client:
                     response = await client.get(
                         url,

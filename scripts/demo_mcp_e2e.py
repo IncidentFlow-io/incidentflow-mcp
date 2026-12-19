@@ -719,6 +719,7 @@ class LoadLevel:
     ok: int = 0
     codes: Counter[str] = field(default_factory=Counter)
     latencies: list[float] = field(default_factory=list)
+    by_tool: dict[str, list[float]] = field(default_factory=dict)
 
     def summary(self) -> dict[str, Any]:
         lat = self.latencies
@@ -730,6 +731,9 @@ class LoadLevel:
             "rps": round(self.calls / self.seconds, 2) if self.seconds else None,
             "p50_ms": _round(percentile(lat, 0.50)),
             "p95_ms": _round(percentile(lat, 0.95)),
+            "tool_latencies_ms": {
+                tool: [_round(ms) for ms in values] for tool, values in self.by_tool.items()
+            },
             "p99_ms": _round(percentile(lat, 0.99)),
             "max_ms": _round(max(lat) if lat else None),
             "mean_ms": _round(statistics.fmean(lat) if lat else None),
@@ -783,6 +787,7 @@ async def run_load(
                 call = await client.call_tool(tool, args[tool])
                 level.calls += 1
                 level.latencies.append(call.elapsed_ms)
+                level.by_tool.setdefault(tool, []).append(call.elapsed_ms)
                 envelope = envelope_of(call.result) or {}
                 if envelope.get("status") == "success":
                     level.ok += 1

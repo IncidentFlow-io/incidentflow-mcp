@@ -10,7 +10,7 @@ import httpx
 
 from incidentflow_mcp.config import Settings
 from incidentflow_mcp.observability.tracing import get_tracer, inject_trace_headers
-from incidentflow_mcp.platform_api.http import shared_ssl_context
+from incidentflow_mcp.platform_api.http import platform_transport
 from incidentflow_mcp.single_flight import SingleFlight
 
 
@@ -58,7 +58,7 @@ class PlatformAPIAgentCommandsClient:
             inject_trace_headers(headers)
             try:
                 async with httpx.AsyncClient(
-                    timeout=self._timeout, verify=shared_ssl_context()
+                    timeout=self._timeout, transport=platform_transport()
                 ) as client:
                     response = await client.get(
                         f"{self._base_url}/api/v1/agents/clusters",
@@ -132,7 +132,7 @@ class PlatformAPIAgentCommandsClient:
             try:
                 async with httpx.AsyncClient(
                     timeout=remaining_deadline_seconds(self._timeout + (timeout_seconds or 0)),
-                    verify=shared_ssl_context(),
+                    transport=platform_transport(),
                 ) as client:
                     response = await client.post(
                         f"{self._base_url}/api/v1/agents/clusters/{cluster_id}/commands",

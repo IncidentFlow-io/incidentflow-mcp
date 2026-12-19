@@ -39,6 +39,7 @@ from incidentflow_mcp.observability.metrics import (
     mcp_auth_success_total,
     mcp_scope_decisions_total,
 )
+from incidentflow_mcp.platform_api.http import platform_transport
 
 logger = logging.getLogger(__name__)
 
@@ -430,7 +431,9 @@ async def _platform_bearer_token(source_token: str) -> str | None:
 
     url = f"{settings.platform_api_base_url.rstrip('/')}{settings.platform_api_token_exchange_path}"
     try:
-        async with httpx.AsyncClient(timeout=settings.platform_api_timeout_seconds) as client:
+        async with httpx.AsyncClient(
+            timeout=settings.platform_api_timeout_seconds, transport=platform_transport()
+        ) as client:
             response = await client.post(
                 url,
                 data={
@@ -531,7 +534,9 @@ async def introspect_managed_pat(
     payload = {"required_scope": required_scope}
 
     try:
-        async with httpx.AsyncClient(timeout=settings.platform_api_timeout_seconds) as client:
+        async with httpx.AsyncClient(
+            timeout=settings.platform_api_timeout_seconds, transport=platform_transport()
+        ) as client:
             response = await client.post(
                 url,
                 headers={"Authorization": f"Bearer {token}"},

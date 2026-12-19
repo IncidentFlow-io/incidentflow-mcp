@@ -24,6 +24,7 @@ from incidentflow_mcp.mcp.server import create_mcp_server
 from incidentflow_mcp.observability.analytics import ProductAnalyticsPublisher
 from incidentflow_mcp.observability.middleware import MCPObservabilityMiddleware
 from incidentflow_mcp.observability.tracing import configure_tracing
+from incidentflow_mcp.platform_api.http import close_platform_transport
 from incidentflow_mcp.rate_limit.bucket_keys import BucketKeyResolver
 from incidentflow_mcp.rate_limit.middleware import TransportRateLimitMiddleware
 from incidentflow_mcp.rate_limit.policy import DefaultPolicyResolver
@@ -154,6 +155,7 @@ def create_app() -> FastAPI:
         finally:
             await analytics_publisher.close()
             await rate_limit_store.close()
+            await close_platform_transport()
             logger.info(
                 "server_stopped",
                 extra={"shutdown_reason": "lifespan_shutdown"},
